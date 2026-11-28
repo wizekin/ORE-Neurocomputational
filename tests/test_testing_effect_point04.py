@@ -8,18 +8,15 @@ import numpy as np
 import pytest
 
 from ore_testing_effect import (
-    AnteriorCingulateErrorMonitor,
     BiologicalTestingEffectNetwork,
     Feedback,
     LearningTarget,
     NeuralPopulation,
     RetrievalAttempt,
-    TestingEffectProcessor,
-    TestingEffectRequest,
-    TestingEffectState,
+    TestingEffectProcessor as EffectProcessor,
+    TestingEffectRequest as EffectRequest,
     OPERATION_REGISTRY,
     assess_attempt,
-    calculate_future_priority,
     classify_errors,
     cosine_similarity,
     record_result_to_sqlite,
@@ -174,8 +171,8 @@ def test_pipeline_runs_all_22_operations_and_preserves_initial_attempt():
     retest = build_attempt(target, partial=False, confidence=0.88)
     alternative = build_attempt(target, partial=False, confidence=0.82, cue_type="application")
     delayed = build_attempt(target, partial=False, confidence=0.84, cue_type="relational")
-    processor = TestingEffectProcessor()
-    result = processor.process(TestingEffectRequest(
+    processor = EffectProcessor()
+    result = processor.process(EffectRequest(
         target=target,
         initial_attempt=initial,
         feedback=build_feedback(),
@@ -211,7 +208,7 @@ def test_assisted_or_guessed_attempt_does_not_count_as_independent_recall():
         component_status={item: "correct" for item in target.components},
         relation_status={item: "correct" for item in target.relations},
     )
-    result = TestingEffectProcessor().process(TestingEffectRequest(target, assisted))
+    result = EffectProcessor().process(EffectRequest(target, assisted))
     assert result.initial_assessment["independent_retrieval"] is False
     assert result.target_state["successes"] == 0
     assert result.target_state["confidence_pairs"] == []
@@ -227,7 +224,7 @@ def test_unverified_feedback_does_not_strengthen_conceptual_edges_or_cortical_we
         source_reliability=0.99,
         verified=True,
     )
-    result = TestingEffectProcessor().process(TestingEffectRequest(
+    result = EffectProcessor().process(EffectRequest(
         target=target, initial_attempt=attempt, feedback=untrusted
     ))
     assert result.feedback_decision["verified_feedback_accepted"] is False
@@ -260,17 +257,17 @@ def test_biological_surrogates_are_bounded_and_update_only_with_verified_evidenc
 
 def test_state_reuse_tracks_different_targets_independently():
     """Keep cue history and access estimates separated by target identity."""
-    processor = TestingEffectProcessor()
+    processor = EffectProcessor()
     first_target = build_target()
     second_target = LearningTarget(
         target_id="second-target",
         prompt="Explain how a synapse supports communication.",
         components=("junction", "signal transmission"),
     )
-    first = processor.process(TestingEffectRequest(
+    first = processor.process(EffectRequest(
         first_target, build_attempt(first_target)
     ))
-    second = processor.process(TestingEffectRequest(
+    second = processor.process(EffectRequest(
         second_target,
         RetrievalAttempt(cue="Explain synapse communication", response="A junction transmits signals.",
                          confidence=0.6, recalled_components=("junction", "signal transmission"),
@@ -284,7 +281,7 @@ def test_state_reuse_tracks_different_targets_independently():
 def test_sqlite_stores_annotations_and_22_ordered_operation_events(tmp_path):
     """Register all package definitions and persist every ordered operation into the shared logger."""
     target = build_target()
-    result = TestingEffectProcessor().process(TestingEffectRequest(
+    result = EffectProcessor().process(EffectRequest(
         target, build_attempt(target, partial=True), feedback=build_feedback()
     ))
     database_path = tmp_path / "point04.sqlite3"
@@ -317,6 +314,6 @@ def test_request_rejects_naive_timestamps_and_negative_delay():
     target = build_target()
     attempt = build_attempt(target)
     with pytest.raises(ValueError):
-        TestingEffectRequest(target, attempt, current_time_utc="2026-01-01T00:00:00")
+        EffectRequest(target, attempt, current_time_utc="2026-01-01T00:00:00")
     with pytest.raises(ValueError):
-        TestingEffectRequest(target, attempt, delay_after_hours=-1.0)
+        EffectRequest(target, attempt, delay_after_hours=-1.0)

@@ -36,7 +36,7 @@ _random_value = auto_test._random_value
 _discover_callables = auto_test._discover_callables
 _random_dataclass = auto_test._random_dataclass
 _random_lexicon = auto_test._random_lexicon
-_align_active_engagement_identity = auto_test._align_active_engagement_identity
+_align_generated_state_identity = auto_test._align_generated_state_identity
 _call_arguments = auto_test._call_arguments
 _constructor_arguments = auto_test._constructor_arguments
 _classify_failure = auto_test._classify_failure
@@ -88,7 +88,7 @@ def test_randomized_active_engagement_inputs_respect_cross_object_contracts():
     call_arguments = _call_arguments(
         "ore_active_engagement", info, rng, rng_np
     )
-    _align_active_engagement_identity(
+    _align_generated_state_identity(
         "ore_active_engagement", constructor_arguments, call_arguments
     )
 
@@ -114,7 +114,7 @@ def test_randomized_active_engagement_trial_executes_all_seventeen_operations():
     call_arguments = _call_arguments(
         "ore_active_engagement", info, rng, rng_np
     )
-    _align_active_engagement_identity(
+    _align_generated_state_identity(
         "ore_active_engagement", constructor_arguments, call_arguments
     )
     result = execute(

@@ -89,6 +89,14 @@ from .knowledge import (
     ScienceKnowledgeBase,
     USGScienceBridge,
 )
+from .math_curriculum import (
+    MATH_MODULES,
+    MathModule,
+    MathTopic,
+    audit_repository,
+    get_module,
+    validate_registry,
+)
 from .model_registry import (
     SELECTION_WEIGHTS,
     CandidateModels,
@@ -131,6 +139,22 @@ from .representations import (
     RepresentationDecision,
     RepresentationKind,
     TrajectoryEnsembleRepresentation,
+)
+from .statistics import (
+    chebyshev_interval_bound,
+    chebyshev_minimum_coverage,
+    empirical_rule_interval,
+    empirical_rule_reference_coverage,
+    expected_value,
+    mean,
+    normal_cdf,
+    normal_interval_probability,
+    population_standard_deviation,
+    population_variance,
+    sample_standard_deviation,
+    sample_variance,
+    variance_from_distribution,
+    z_score,
 )
 from .uncertainty import (
     UncertaintyEstimator,
@@ -301,6 +325,27 @@ __all__ = [
     "dimensional_homogeneity",
     "parse_unit",
     "quantity_from_string",
+    # mathematics foundations and curriculum traceability
+    "MATH_MODULES",
+    "MathModule",
+    "MathTopic",
+    "audit_repository",
+    "get_module",
+    "validate_registry",
+    "mean",
+    "expected_value",
+    "variance_from_distribution",
+    "population_variance",
+    "sample_variance",
+    "population_standard_deviation",
+    "sample_standard_deviation",
+    "z_score",
+    "normal_cdf",
+    "normal_interval_probability",
+    "empirical_rule_interval",
+    "empirical_rule_reference_coverage",
+    "chebyshev_minimum_coverage",
+    "chebyshev_interval_bound",
     # validation
     "ValidationEngine",
     "richardson_convergence",

@@ -15,12 +15,12 @@ from typing import Final
 __all__ = [
     "IMPLEMENTATION_STATUSES",
     "LEARNING_STATUSES",
-    "MathTopic",
-    "MathModule",
     "MATH_MODULES",
+    "MathModule",
+    "MathTopic",
+    "audit_repository",
     "get_module",
     "validate_registry",
-    "audit_repository",
 ]
 
 IMPLEMENTATION_STATUSES: Final[frozenset[str]] = frozenset({

@@ -14,20 +14,20 @@ import math
 from collections.abc import Sequence
 
 __all__ = [
-    "mean",
-    "expected_value",
-    "variance_from_distribution",
-    "population_variance",
-    "sample_variance",
-    "population_standard_deviation",
-    "sample_standard_deviation",
-    "z_score",
-    "normal_cdf",
-    "normal_interval_probability",
+    "chebyshev_interval_bound",
+    "chebyshev_minimum_coverage",
     "empirical_rule_interval",
     "empirical_rule_reference_coverage",
-    "chebyshev_minimum_coverage",
-    "chebyshev_interval_bound",
+    "expected_value",
+    "mean",
+    "normal_cdf",
+    "normal_interval_probability",
+    "population_standard_deviation",
+    "population_variance",
+    "sample_standard_deviation",
+    "sample_variance",
+    "variance_from_distribution",
+    "z_score",
 ]
 
 _EMPIRICAL_RULE_COVERAGE = {1: 0.68, 2: 0.95, 3: 0.997}
@@ -159,9 +159,9 @@ def empirical_rule_interval(population_mean: float, standard_deviation: float,
     """
     center = _finite_scalar("population_mean", population_mean)
     spread = _finite_scalar("standard_deviation", standard_deviation)
-    if spread < 0.0:
-        raise ValueError("standard_deviation must not be negative")
-    if standard_deviations not in _EMPIRICAL_RULE_COVERAGE:
+    if spread <= 0.0:
+        raise ValueError("standard_deviation must be greater than zero")
+    if isinstance(standard_deviations, bool) or standard_deviations not in _EMPIRICAL_RULE_COVERAGE:
         raise ValueError("standard_deviations must be 1, 2, or 3")
     radius = standard_deviations * spread
     return center - radius, center + radius
@@ -169,7 +169,7 @@ def empirical_rule_interval(population_mean: float, standard_deviation: float,
 
 def empirical_rule_reference_coverage(standard_deviations: int) -> float:
     """Return the conventional approximate 68%, 95%, or 99.7% reference coverage."""
-    if standard_deviations not in _EMPIRICAL_RULE_COVERAGE:
+    if isinstance(standard_deviations, bool) or standard_deviations not in _EMPIRICAL_RULE_COVERAGE:
         raise ValueError("standard_deviations must be 1, 2, or 3")
     return _EMPIRICAL_RULE_COVERAGE[standard_deviations]
 
@@ -184,7 +184,9 @@ def chebyshev_minimum_coverage(standard_deviations: float) -> float:
     k = _finite_scalar("standard_deviations", standard_deviations)
     if k <= 0.0:
         raise ValueError("standard_deviations must be greater than zero")
-    return max(0.0, 1.0 - (1.0 / (k * k)))
+    if k <= 1.0:
+        return 0.0
+    return 1.0 - (1.0 / (k * k))
 
 
 def chebyshev_interval_bound(population_mean: float, standard_deviation: float,

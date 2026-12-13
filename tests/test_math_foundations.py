@@ -73,6 +73,7 @@ def test_chebyshev_symmetric_bound():
     assert chebyshev_minimum_coverage(2) == pytest.approx(0.75)
     assert chebyshev_minimum_coverage(3) == pytest.approx(8.0 / 9.0)
     assert chebyshev_minimum_coverage(1) == pytest.approx(0.0)
+    assert chebyshev_minimum_coverage(0.5) == pytest.approx(0.0)
 
 
 def test_chebyshev_asymmetric_interval_uses_narrower_side():
@@ -95,6 +96,8 @@ def test_invalid_or_ambiguous_statistical_inputs_are_rejected():
         normal_cdf(1, 0, -1)
     with pytest.raises(ValueError):
         empirical_rule_interval(0, 1, 4)
+    with pytest.raises(ValueError, match="standard_deviation must be greater than zero"):
+        empirical_rule_interval(0, 0, 2)
     with pytest.raises(ValueError):
         chebyshev_minimum_coverage(0)
     with pytest.raises(ValueError, match="interval must contain"):

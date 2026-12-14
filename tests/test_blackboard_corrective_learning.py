@@ -71,7 +71,26 @@ def test_corrective_specialist_runs_native_controller_and_publishes_separate_rep
         {
             "corrective_request": SimpleNamespace(payload={"request": make_recurrent_request()}),
             "workspace_snapshot": SimpleNamespace(payload={
-                "state": {"semantic_hypotheses": []},
+                "state": {
+                    "semantic_hypotheses": [{
+                        "finding_id": "semantic-conflict-001",
+                        "evidence_conflict": True,
+                        "evidence_assertion_status": "CONFLICTED",
+                        "usg_feedback_requests": [{
+                            "target_module": "ore.blackboard.lexical_specialist",
+                            "feedback_kind": "MISSING_DISAMBIGUATING_CONTEXT",
+                            "query": "bank",
+                            "record_id": "meaning:bank-finance",
+                            "reason": "Two lexical meanings remain without disambiguating context.",
+                        }],
+                    }],
+                    "unresolved_questions": [{
+                        "question_id": "question:bank-context",
+                        "question": "Which sense of bank is intended?",
+                        "resolved": False,
+                        "status": "unresolved",
+                    }],
+                },
                 "revision": 1,
             }),
         },
@@ -88,6 +107,16 @@ def test_corrective_specialist_runs_native_controller_and_publishes_separate_rep
     assert finding["payload"]["semantic_hypotheses_rewritten"] is False
     assert finding["payload"]["operation_trace"][0]["operation_id"] == "RF-001"
     assert finding["payload"]["operation_trace"][-1]["operation_id"] == "RF-014"
+    assert finding["payload"]["result_status"] == "UNCERTAIN"
+    assert finding["payload"]["latest_corrective_result"]["evidence_assessment"]["items"] == []
+    assert finding["payload"]["blackboard_workspace_signals"]["measured_conflict_signal_count"] == 1
+    assert finding["payload"]["blackboard_workspace_signals"]["persisted_feedback_request_count"] == 1
+    assert finding["payload"]["blackboard_workspace_signals"]["unresolved_workspace_question_count"] == 1
+    initial_conflict = finding["payload"]["episode"]["conflict_history"][0]
+    assert initial_conflict["conflict_score"] == 1.0
+    assert "MISSING_DISAMBIGUATING_CONTEXT: bank" in initial_conflict["missing_information"]
+    assert "Which sense of bank is intended?" in initial_conflict["missing_information"]
+    assert initial_conflict["status"] == "requires_investigation"
 
 
 def test_corrective_history_has_a_separate_append_only_workspace_layer():

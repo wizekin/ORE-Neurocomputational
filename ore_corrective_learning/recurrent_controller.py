@@ -237,10 +237,11 @@ class RecurrentFeedbackController:
                 source="reported_confidence_review",
                 details={"confidence_is_not_evidence": True},
             ))
-        # Repeated signals from the same source/dimension can inflate one signal; retain one measured item.
+        # Retain unmeasured information gaps for routing and audit. They never
+        # enter the numeric conflict score or become likelihood-bearing evidence.
         unique: dict[tuple[str, str], ConflictDimension] = {}
         for item in dimensions:
-            if item.compatibility_score is None or item.weight <= 0.0:
+            if item.weight <= 0.0:
                 continue
             key = (item.dimension, item.source)
             current = unique.get(key)
@@ -256,15 +257,31 @@ class RecurrentFeedbackController:
         previous_score: float | None = None,
     ) -> ConflictReport:
         """Compute a weighted conflict score using only measured compatibility dimensions."""
-        denominator = sum(item.weight for item in dimensions)
+        measured = tuple(
+            item for item in dimensions
+            if item.compatibility_score is not None and item.weight > 0.0
+        )
+        denominator = sum(item.weight for item in measured)
         score = (
-            sum(item.weight * (1.0 - float(item.compatibility_score)) for item in dimensions) / denominator
+            sum(item.weight * (1.0 - float(item.compatibility_score)) for item in measured) / denominator
             if denominator > 0.0 else 0.0
         )
         score = max(0.0, min(1.0, score))
         detected = score >= self.config.conflict_threshold or request.force_review
-        primary = max(dimensions, key=lambda item: item.weight * (1.0 - float(item.compatibility_score)), default=None)
-        conflict_type = primary.dimension if primary else "confidence_conflict" if request.force_review else "none"
+        primary = max(
+            measured,
+            key=lambda item: item.weight * (1.0 - float(item.compatibility_score)),
+            default=None,
+        )
+        information_gap = next(
+            (item for item in dimensions if item.compatibility_score is None and item.missing_information),
+            None,
+        )
+        conflict_type = (
+            primary.dimension if primary
+            else information_gap.dimension if information_gap
+            else "confidence_conflict" if request.force_review else "none"
+        )
         severity = "high" if score >= 0.70 else "medium" if score >= 0.45 else "low" if detected else "none"
         hypotheses = {item.hypothesis_id: item for item in request.correction_request.hypotheses}
         current = hypotheses[request.correction_request.current_hypothesis_id]
@@ -607,6 +624,7 @@ class RecurrentFeedbackController:
             and posterior >= self.config.minimum_confidence
             and entropy_value <= self.corrective_config.uncertainty_threshold
             and report.conflict_score < self.config.conflict_threshold
+            and not report.missing_information
         )
         externally_verified = verified_hypothesis_id is not None and selected == verified_hypothesis_id
         if enough_support and selected != initial_id and externally_verified:

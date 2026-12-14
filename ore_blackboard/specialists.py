@@ -1662,6 +1662,180 @@ class MemorySpecialist(_ReferenceSpecialist):
 
 
 class CorrectiveLearningSpecialist(_ReferenceSpecialist):
+    @staticmethod
+    def _enrich_request_from_workspace(
+        request: Any,
+        snapshot: Mapping[str, Any],
+    ) -> tuple[Any, dict[str, Any]]:
+        """Add semantic conflict and information-gap signals without manufacturing evidence."""
+        from dataclasses import replace
+        from ore_corrective_learning import ConflictDimension
+
+        state = snapshot.get("state", {}) if isinstance(snapshot, Mapping) else {}
+        if not isinstance(state, Mapping):
+            state = {}
+        dimensions = list(request.compatibility_dimensions)
+        seen_gaps: set[tuple[str, str, str | None]] = set()
+        conflict_count = 0
+        information_gap_count = 0
+        feedback_request_count = 0
+        unresolved_question_count = 0
+        force_review = bool(request.force_review)
+        semantic_records = tuple(
+            item for item in state.get("semantic_hypotheses", ())
+            if isinstance(item, Mapping)
+        )
+
+        for index, structure in enumerate(semantic_records):
+            finding_id = str(structure.get("finding_id") or f"semantic-{index}")
+            status = str(structure.get("evidence_assertion_status", "")).upper()
+            is_conflict = bool(structure.get("evidence_conflict")) or status in {
+                "CONFLICTED", "CONTRADICTED",
+            }
+            if is_conflict:
+                contradicted = tuple(
+                    str(item.get("evidence_id") or item.get("source_id") or "source-evidence")
+                    for item in structure.get("usg_evidence", ())
+                    if isinstance(item, Mapping)
+                    and str(item.get("support_status", "")).upper() in {"CONTRADICTS", "CONTRADICTED"}
+                )
+                dimensions.append(ConflictDimension(
+                    dimension="semantic_evidence_conflict",
+                    compatibility_score=0.0,
+                    weight=1.0,
+                    source=f"blackboard_semantic_finding:{finding_id}",
+                    affected_nodes=(finding_id,),
+                    affected_modules=("semantic_processor",),
+                    contradicting_evidence=contradicted,
+                    details={
+                        "evidence_assertion_status": status,
+                        "evidence_conflict": bool(structure.get("evidence_conflict")),
+                        "is_bayesian_evidence": False,
+                        "source_finding_id": finding_id,
+                    },
+                ))
+                conflict_count += 1
+                force_review = True
+
+            role_gaps: list[str] = []
+            roles = structure.get("semantic_roles", {})
+            if isinstance(roles, Mapping):
+                for role, role_record in roles.items():
+                    if not isinstance(role_record, Mapping):
+                        continue
+                    link_status = str(role_record.get("link_status", "")).upper()
+                    if link_status in {
+                        "MISSING", "AMBIGUOUS", "CONFLICTED", "CONTRADICTED",
+                        "UNRESOLVED", "CANDIDATE", "NEUTRAL", "UNASSESSED", "UNLINKED",
+                    }:
+                        role_gaps.append(f"{role} lexical-semantic link is {link_status.lower()}")
+
+            if (
+                structure.get("unresolved")
+                or status in {"UNRESOLVED", "CANDIDATE", "AMBIGUOUS", "MISSING", "UNASSESSED"}
+                or role_gaps
+            ):
+                description = (
+                    [str(structure.get("unresolved_reason"))]
+                    if structure.get("unresolved_reason") else []
+                ) + role_gaps
+                if not description:
+                    description = [f"semantic assertion remains {status.lower() or 'unresolved'}"]
+                dimensions.append(ConflictDimension(
+                    dimension="semantic_information_gap",
+                    compatibility_score=None,
+                    weight=1.0,
+                    source=f"blackboard_semantic_finding:{finding_id}",
+                    affected_nodes=(finding_id,),
+                    affected_modules=("semantic_processor",),
+                    missing_information=tuple(description),
+                    details={
+                        "evidence_assertion_status": status,
+                        "is_bayesian_evidence": False,
+                        "source_finding_id": finding_id,
+                    },
+                ))
+                information_gap_count += 1
+                force_review = True
+
+            raw_requests = structure.get("usg_feedback_requests", ())
+            nested = structure.get("payload", {})
+            if not raw_requests and isinstance(nested, Mapping):
+                raw_requests = nested.get("usg_feedback_requests", ())
+            if isinstance(raw_requests, (list, tuple)):
+                for item in raw_requests:
+                    if not isinstance(item, Mapping):
+                        continue
+                    kind = str(item.get("feedback_kind", "")).strip()
+                    query = str(item.get("query", "")).strip()
+                    record_id = str(item.get("record_id", "")).strip() or None
+                    target = str(item.get("target_module", "ore.blackboard.semantic_specialist")).strip()
+                    if not kind or not query:
+                        continue
+                    key = (kind, query.casefold(), record_id)
+                    if key in seen_gaps:
+                        continue
+                    seen_gaps.add(key)
+                    dimensions.append(ConflictDimension(
+                        dimension="semantic_feedback_request",
+                        compatibility_score=None,
+                        weight=1.0,
+                        source=f"blackboard_feedback_request:{target}:{kind}:{query.casefold()}",
+                        affected_nodes=(finding_id,),
+                        affected_modules=(target,),
+                        missing_information=(f"{kind}: {query}",),
+                        details={
+                            "target_module": target,
+                            "feedback_kind": kind,
+                            "query": query,
+                            "record_id": record_id,
+                            "reason": str(item.get("reason", "")),
+                            "is_bayesian_evidence": False,
+                        },
+                    ))
+                    feedback_request_count += 1
+                    information_gap_count += 1
+                    force_review = True
+
+        for index, question in enumerate(state.get("unresolved_questions", ())):
+            if not isinstance(question, Mapping) or question.get("resolved") is True:
+                continue
+            question_text = str(question.get("question", "")).strip()
+            if not question_text:
+                continue
+            question_id = str(question.get("question_id") or f"unresolved-question-{index}")
+            key = ("UNRESOLVED_QUESTION", question_text.casefold(), question_id)
+            if key in seen_gaps:
+                continue
+            seen_gaps.add(key)
+            dimensions.append(ConflictDimension(
+                dimension="unresolved_workspace_question",
+                compatibility_score=None,
+                weight=1.0,
+                source=f"blackboard_unresolved_question:{question_id}",
+                affected_modules=("semantic_processor",),
+                missing_information=(question_text,),
+                details={"question_id": question_id, "is_bayesian_evidence": False},
+            ))
+            unresolved_question_count += 1
+            information_gap_count += 1
+            force_review = True
+
+        enriched = replace(
+            request,
+            compatibility_dimensions=tuple(dimensions),
+            force_review=force_review,
+        )
+        return enriched, {
+            "semantic_record_count": len(semantic_records),
+            "measured_conflict_signal_count": conflict_count,
+            "unmeasured_information_gap_count": information_gap_count,
+            "persisted_feedback_request_count": feedback_request_count,
+            "unresolved_workspace_question_count": unresolved_question_count,
+            "force_review": force_review,
+            "workspace_signals_are_bayesian_evidence": False,
+        }
+
     """Run ORE's typed recurrent feedback controller on explicit hypotheses and evidence."""
 
     module_id = "ore.blackboard.corrective_learning_specialist"
@@ -1739,8 +1913,14 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
                 diagnostics={"reason": "typed_recurrent_feedback_request_not_supplied"},
             )
 
+        snapshot_artifact = inputs.get("workspace_snapshot")
+        snapshot = snapshot_artifact.payload if snapshot_artifact is not None else {}
+        request, workspace_signal_diagnostics = self._enrich_request_from_workspace(
+            request, snapshot if isinstance(snapshot, Mapping) else {},
+        )
         result = self.controller.process(request)
         payload = result.to_dict()
+        payload["blackboard_workspace_signals"] = workspace_signal_diagnostics
         payload.update({
             "knowledge_promoted": False,
             "model_updated": False,
@@ -1770,6 +1950,7 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
             "model_updated": False,
             "knowledge_promoted": False,
             "unresolved_question_count": len(result.episode.unresolved_questions),
+            "workspace_signals": workspace_signal_diagnostics,
             "selected_hypothesis_id": result.episode.current_interpretation.get("interpretation_id"),
         }
         return ModuleResult(

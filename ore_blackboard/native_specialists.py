@@ -6,7 +6,8 @@ pipelines and publish their complete inspectable outputs as workspace findings.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any, ClassVar
 
 from ore_contracts.module_manifest import (
     InputPort,
@@ -20,7 +21,6 @@ from ore_syntax.contracts import SyntaxConfig, SyntaxRequest
 from ore_syntax.pipeline import SyntaxProcessor
 
 from .bridge import (
-    BLACKBOARD_CONTRACT_VERSION,
     BLACKBOARD_FINDING_BATCH_CONTRACT,
     BLACKBOARD_INPUT_CONTRACT,
     BLACKBOARD_SNAPSHOT_CONTRACT,
@@ -38,9 +38,9 @@ class NativeSyntaxSpecialist(_ReferenceSpecialist):
     """
 
     module_id = "ore.blackboard.syntax_specialist"
-    write_fields = {"syntax_out": "syntactic_hypotheses"}
+    write_fields: ClassVar[dict[str, str]] = {"syntax_out": "syntactic_hypotheses"}
     subscription_fields = ("lexical_hypotheses",)
-    sensitivity_weights = {"lexical_hypotheses": 1.0}
+    sensitivity_weights: ClassVar[dict[str, float]] = {"lexical_hypotheses": 1.0}
     activation_threshold = 0.5
 
     def __init__(self, processor: SyntaxProcessor | None = None) -> None:

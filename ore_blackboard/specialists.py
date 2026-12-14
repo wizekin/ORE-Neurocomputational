@@ -1778,8 +1778,16 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
                     if key in seen_gaps:
                         continue
                     seen_gaps.add(key)
+                    request_kind = kind.upper()
+                    dimension_name = (
+                        "contextual_information_gap"
+                        if "CONTEXT" in request_kind or "DISAMBIGUATING" in request_kind
+                        else "knowledge_predicate_frame_gap"
+                        if "PREDICATE" in request_kind or "FRAME" in request_kind
+                        else "semantic_information_gap"
+                    )
                     dimensions.append(ConflictDimension(
-                        dimension="semantic_feedback_request",
+                        dimension=dimension_name,
                         compatibility_score=None,
                         weight=1.0,
                         source=f"blackboard_feedback_request:{target}:{kind}:{query.casefold()}",
@@ -1802,6 +1810,53 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
         for index, question in enumerate(state.get("unresolved_questions", ())):
             if not isinstance(question, Mapping) or question.get("resolved") is True:
                 continue
+            question_requests = question.get("usg_feedback_requests", ())
+            question_payload = question.get("payload", {})
+            if not question_requests and isinstance(question_payload, Mapping):
+                question_requests = question_payload.get("usg_feedback_requests", ())
+            if isinstance(question_requests, (list, tuple)):
+                for item in question_requests:
+                    if not isinstance(item, Mapping):
+                        continue
+                    kind = str(item.get("feedback_kind", "")).strip()
+                    query = str(item.get("query", "")).strip()
+                    record_id = str(item.get("record_id", "")).strip() or None
+                    target = str(item.get("target_module", "ore.blackboard.semantic_specialist")).strip()
+                    if not kind or not query:
+                        continue
+                    key = (kind, query.casefold(), record_id)
+                    if key in seen_gaps:
+                        continue
+                    seen_gaps.add(key)
+                    request_kind = kind.upper()
+                    dimension_name = (
+                        "contextual_information_gap"
+                        if "CONTEXT" in request_kind or "DISAMBIGUATING" in request_kind
+                        else "knowledge_predicate_frame_gap"
+                        if "PREDICATE" in request_kind or "FRAME" in request_kind
+                        else "semantic_information_gap"
+                    )
+                    dimensions.append(ConflictDimension(
+                        dimension=dimension_name,
+                        compatibility_score=None,
+                        weight=1.0,
+                        source=f"blackboard_feedback_request:{target}:{kind}:{query.casefold()}",
+                        affected_modules=(target,),
+                        missing_information=(f"{kind}: {query}",),
+                        details={
+                            "target_module": target,
+                            "feedback_kind": kind,
+                            "query": query,
+                            "record_id": record_id,
+                            "reason": str(item.get("reason", "")),
+                            "origin_question_id": question.get("question_id"),
+                            "is_bayesian_evidence": False,
+                        },
+                    ))
+                    feedback_request_count += 1
+                    information_gap_count += 1
+                    force_review = True
+
             question_text = str(question.get("question", "")).strip()
             if not question_text:
                 continue
@@ -1823,10 +1878,46 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
             information_gap_count += 1
             force_review = True
 
+        module_inputs = dict(request.module_inputs)
+        effective_memory_store = self.memory_store or module_inputs.get("memory_store")
+        memory_query_generated = False
+        if effective_memory_store is not None:
+            module_inputs.setdefault("memory_store", effective_memory_store)
+            if "memory_query" not in module_inputs:
+                from ore_memory_integration import MemoryQuery
+
+                input_snapshot = dict(request.input_snapshot)
+                text = str(
+                    input_snapshot.get("text")
+                    or request.correction_request.context
+                    or request.initial_interpretation.get("statement")
+                    or request.correction_request.hypotheses[0].statement
+                )
+                task_id = str(input_snapshot.get("task_id") or request.request_id)
+                goal = str(
+                    request.context.get("goal")
+                    or request.correction_request.context
+                    or "recurrent_corrective_review"
+                )
+                context_cues = dict(request.context)
+                context_cues["initial_interpretation"] = dict(request.initial_interpretation)
+                module_inputs["memory_query"] = MemoryQuery(
+                    sequence_id=task_id,
+                    text=text,
+                    goal=goal,
+                    lexical_cues=tuple(dict.fromkeys(
+                        token.casefold() for token in re.findall(r"\w+", text)
+                    )),
+                    event_cues={},
+                    context_cues=context_cues,
+                )
+                memory_query_generated = True
+
         enriched = replace(
             request,
             compatibility_dimensions=tuple(dimensions),
             force_review=force_review,
+            module_inputs=module_inputs,
         )
         return enriched, {
             "semantic_record_count": len(semantic_records),
@@ -1834,6 +1925,8 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
             "unmeasured_information_gap_count": information_gap_count,
             "persisted_feedback_request_count": feedback_request_count,
             "unresolved_workspace_question_count": unresolved_question_count,
+            "point7_store_available": effective_memory_store is not None,
+            "point7_memory_query_generated": memory_query_generated,
             "force_review": force_review,
             "workspace_signals_are_bayesian_evidence": False,
         }
@@ -1844,8 +1937,12 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
     sensitivity_weights = {"semantic_hypotheses": 0.8}
     activation_threshold = 0.5
 
-    def __init__(self, controller: Any | None = None) -> None:
-        """Bind a caller-owned controller or create a side-effect-free Point 24 controller."""
+    def __init__(
+        self,
+        controller: Any | None = None,
+        memory_store: Any | None = None,
+    ) -> None:
+        """Bind Point 24 and an optional caller-owned read-only Point 7 recall store."""
         if controller is None:
             from ore_corrective_learning import RecurrentFeedbackController
             controller = RecurrentFeedbackController(
@@ -1854,7 +1951,15 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
             )
         if not callable(getattr(controller, "process", None)):
             raise TypeError("controller must expose process(RecurrentFeedbackRequest)")
+        if memory_store is not None:
+            missing = [
+                name for name in ("episodes", "semantic_records")
+                if not callable(getattr(memory_store, name, None))
+            ]
+            if missing:
+                raise TypeError(f"memory_store must implement the Point 7 read interface; missing {missing}")
         self.controller = controller
+        self.memory_store = memory_store
 
     def describe(self) -> ModuleManifest:
         """Declare the typed request input and the separate correction-history output."""
@@ -1896,6 +2001,8 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
                 "Posterior concentration is not truth; independent verification requires an explicit verified target.",
                 "The controller does not update model parameters or automatically promote workspace knowledge.",
                 "Default biological simulation and SQLite auto-logging are disabled.",
+                "An injected Point 7 store enables read-only contextual recall for context/knowledge conflicts.",
+                "Recalled records become Point 24 evidence only when they already contain explicit hypothesis likelihoods.",
             ),
         )
 
@@ -2143,7 +2250,10 @@ def default_specialists(
         NativeSyntaxSpecialist(),
         SemanticSpecialist(),
         MemorySpecialist(memory_store=memory_store),
-        CorrectiveLearningSpecialist(controller=corrective_controller),
+        CorrectiveLearningSpecialist(
+            controller=corrective_controller,
+            memory_store=memory_store,
+        ),
         VerificationSpecialist(),
     )
 

@@ -307,3 +307,96 @@ def test_blackboard_coordinator_returns_point24_correction_episodes_to_caller():
     assert serialized["corrective_learning"][0]["request_id"] == "blackboard-feedback-001"
     assert serialized["corrective_learning"][0]["operation_trace"][0]["operation_id"] == "RF-001"
     assert serialized["corrective_learning"][0]["operation_trace"][-1]["operation_id"] == "RF-014"
+
+
+def test_point24_uses_injected_point7_memory_for_context_gaps_without_promoting_recall_to_evidence():
+    """Contextual requests invoke Point 7 read-only recall; similar memories are not Bayesian evidence."""
+    from ore_language_comprehension.point07 import Point7MemoryStore
+
+    store = Point7MemoryStore(":memory:")
+    store.add_episode("older-bank-task", {
+        "event_core": {
+            "text": "A bank account transfer was recorded by the financial institution.",
+            "predicate": "transfer",
+            "participants_and_roles": {"agent": "bank", "patient": "account"},
+        },
+        "relations": [{"subject": "bank", "predicate": "holds", "object": "account"}],
+        "context": {"domain": "finance"},
+        "trace_strength": 0.85,
+        "confidence_by_component": [0.9],
+        "source_provenance": ["reported"],
+    })
+    before = len(store.episodes())
+    request = RecurrentFeedbackRequest(
+        request_id="point24-bank-memory-recall",
+        correction_request=CorrectionRequest(
+            request_id="bank-memory-correction",
+            hypotheses=(
+                KnowledgeHypothesis("finance", "Bank refers to a financial institution.", 0.5),
+                KnowledgeHypothesis("river", "Bank refers to a river edge.", 0.5),
+            ),
+            current_hypothesis_id="finance",
+            context="A context-dependent lexical ambiguity.",
+        ),
+        input_snapshot={
+            "task_id": "current-bank-task",
+            "text": "The bank account transfer was recorded.",
+        },
+        initial_interpretation={
+            "interpretation_id": "finance",
+            "hypothesis_id": "finance",
+            "statement": "Bank refers to a financial institution.",
+        },
+        context={"domain": "language", "goal": "disambiguate bank"},
+    )
+    specialist = CorrectiveLearningSpecialist(
+        controller=RecurrentFeedbackController(
+            register_logger_annotations=False,
+            auto_log=False,
+        ),
+        memory_store=store,
+    )
+    result = specialist.execute(
+        {
+            "corrective_request": SimpleNamespace(payload={"request": request}),
+            "workspace_snapshot": SimpleNamespace(payload={
+                "state": {
+                    "semantic_hypotheses": [{
+                        "finding_id": "bank-semantic-gap",
+                        "evidence_assertion_status": "UNRESOLVED",
+                        "usg_feedback_requests": [{
+                            "target_module": "ore.blackboard.lexical_specialist",
+                            "feedback_kind": "MISSING_DISAMBIGUATING_CONTEXT",
+                            "query": "bank",
+                            "record_id": "meaning:bank",
+                            "reason": "The sentence lacks sufficient context to disambiguate bank.",
+                        }],
+                    }],
+                    "unresolved_questions": [{
+                        "question_id": "bank-context-question",
+                        "question": "Which meaning of bank is intended?",
+                        "resolved": False,
+                    }],
+                },
+                "revision": 1,
+            }),
+        },
+        SimpleNamespace(run_id="point24-bank-memory-run"),
+    )
+
+    assert result.status is ModuleStatus.SUCCESS
+    payload = result.artifacts[0].payload["findings"][0]["payload"]
+    assert payload["blackboard_workspace_signals"]["point7_store_available"] is True
+    assert payload["blackboard_workspace_signals"]["point7_memory_query_generated"] is True
+    retrieval = next(
+        item for item in payload["diagnostics"]["module_invocations"]
+        if item["module_id"] == "memory_retrieval"
+    )
+    assert retrieval["status"] == "completed"
+    assert retrieval["diagnostics"]["recall_is_read_only"] is True
+    assert retrieval["diagnostics"]["candidate_count"] >= 1
+    assert retrieval["feedback_evidence"] == []
+    assert payload["latest_corrective_result"]["evidence_assessment"]["items"] == []
+    assert payload["result_status"] == "UNCERTAIN"
+    assert len(store.episodes()) == before
+    store.close()

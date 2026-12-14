@@ -116,7 +116,7 @@ class NativeSyntaxSpecialist(_ReferenceSpecialist):
                 if finding_id:
                     dependencies.add(str(finding_id))
             if pos_scores:
-                lexical_evidence[index] = {"pos": pos_scores}
+                lexical_evidence[index] = pos_scores
 
         request = SyntaxRequest(
             sequence_id=str(root.get("task_id") or context.run_id),

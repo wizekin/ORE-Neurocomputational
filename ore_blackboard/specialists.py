@@ -1203,6 +1203,25 @@ class _BlackboardMemoryStoreView:
         return self.persistent_store.add_episode(sequence_id, payload)
 
 
+    def feedback_events(self) -> list[dict[str, Any]]:
+        """Return the append-only Point 7 corrective-feedback event log."""
+        if self.persistent_store is None:
+            return []
+        reader = getattr(self.persistent_store, "feedback_events", None)
+        if not callable(reader):
+            return []
+        return [dict(item) for item in reader()]
+
+    def add_feedback(self, sequence_id: str, payload: Mapping[str, Any]) -> str | None:
+        """Append one feedback request when the injected store exposes Point 7 feedback persistence."""
+        if self.persistent_store is None:
+            return None
+        writer = getattr(self.persistent_store, "add_feedback", None)
+        if not callable(writer):
+            return None
+        return str(writer(sequence_id, payload))
+
+
 class MemorySpecialist(_ReferenceSpecialist):
     """Retrieve prior Point 7 memories and explicitly encode supported episodic records."""
 
@@ -1335,6 +1354,67 @@ class MemorySpecialist(_ReferenceSpecialist):
             for item in unresolved_questions
         )
 
+    @staticmethod
+    def _feedback_requests(semantics: list[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+        """Collect structured feedback requests without translating them into evidence."""
+        collected: dict[str, dict[str, Any]] = {}
+        for structure in semantics:
+            nested = structure.get("payload", {})
+            requests = structure.get("usg_feedback_requests", ())
+            if not requests and isinstance(nested, Mapping):
+                requests = nested.get("usg_feedback_requests", ())
+            if not isinstance(requests, (list, tuple)):
+                continue
+            for request in requests:
+                if not isinstance(request, Mapping):
+                    continue
+                kind = str(request.get("feedback_kind", "")).strip()
+                query = str(request.get("query", "")).strip()
+                target = str(request.get("target_module", "ore.blackboard.semantic_specialist")).strip()
+                if not kind or not query or not target:
+                    continue
+                record_id = str(request.get("record_id", "")).strip() or None
+                key = sha256_json({
+                    "target_module": target,
+                    "feedback_kind": kind,
+                    "query": query.casefold(),
+                    "record_id": record_id,
+                })
+                collected.setdefault(key, {
+                    "feedback_key": key,
+                    "event_type": "corrective_feedback_request",
+                    "target_module": target,
+                    "feedback_kind": kind,
+                    "query": query,
+                    "record_id": record_id,
+                    "reason": str(request.get("reason", "")),
+                    "status": "open",
+                    "source_module": "ore.blackboard.semantic_specialist",
+                    "source_finding_id": structure.get("finding_id"),
+                    "evidence_kind": "unresolved_information_request",
+                    "is_evidence_for_a_hypothesis": False,
+                    "is_resolution": False,
+                })
+        return tuple(collected[key] for key in sorted(collected))
+
+    @staticmethod
+    def _feedback_matches_input(
+        events: list[Mapping[str, Any]], lexical_cues: tuple[str, ...],
+    ) -> tuple[dict[str, Any], ...]:
+        """Return open historical feedback whose query overlaps explicit current input tokens."""
+        current_tokens = {token.casefold() for token in lexical_cues}
+        matches: dict[str, dict[str, Any]] = {}
+        for event in events:
+            if str(event.get("status", "open")).casefold() != "open":
+                continue
+            query = str(event.get("query", "")).casefold()
+            query_tokens = set(re.findall(r"\w+", query))
+            if not query_tokens.intersection(current_tokens):
+                continue
+            key = str(event.get("feedback_key") or sha256_json(dict(event)))
+            matches.setdefault(key, dict(event))
+        return tuple(matches[key] for key in sorted(matches))
+
     def execute(self, inputs: Mapping[str, Any], context: Any) -> ModuleResult:
         """Retrieve through Point 7 and apply provenance-gated optional episodic encoding."""
         from ore_memory_integration import (
@@ -1462,6 +1542,58 @@ class MemorySpecialist(_ReferenceSpecialist):
                         "reason": "explicit_supported_learning_request",
                     })
 
+        current_feedback = self._feedback_requests(semantics)
+        prior_feedback = memory_store.feedback_events()
+        relevant_prior_feedback = self._feedback_matches_input(prior_feedback, lexical_cues)
+        existing_feedback_keys = {
+            str(item.get("feedback_key"))
+            for item in prior_feedback if item.get("feedback_key")
+        }
+        persisted_feedback: list[dict[str, Any]] = []
+        duplicate_feedback: list[str] = []
+        unsupported_feedback_store: list[str] = []
+        for request in current_feedback:
+            key = str(request["feedback_key"])
+            if key in existing_feedback_keys:
+                duplicate_feedback.append(key)
+                continue
+            feedback_id = memory_store.add_feedback(task_id, request)
+            if feedback_id is None:
+                unsupported_feedback_store.append(key)
+                continue
+            persisted_feedback.append({
+                "feedback_id": feedback_id,
+                "feedback_key": key,
+                "feedback_kind": request["feedback_kind"],
+                "query": request["query"],
+            })
+            existing_feedback_keys.add(key)
+
+        feedback_diagnostics = {
+            "store_available": persistent_store is not None
+            and callable(getattr(persistent_store, "add_feedback", None))
+            and callable(getattr(persistent_store, "feedback_events", None)),
+            "current_request_count": len(current_feedback),
+            "persisted_count": len(persisted_feedback),
+            "duplicate_open_requests_skipped": len(duplicate_feedback),
+            "unsupported_store_count": len(unsupported_feedback_store),
+            "prior_matching_open_requests": [
+                {
+                    "feedback_id": item.get("feedback_id"),
+                    "feedback_key": item.get("feedback_key"),
+                    "feedback_kind": item.get("feedback_kind"),
+                    "query": item.get("query"),
+                    "record_id": item.get("record_id"),
+                    "reason": item.get("reason"),
+                    "source_module": item.get("source_module"),
+                }
+                for item in relevant_prior_feedback
+            ],
+            "prior_matching_open_request_count": len(relevant_prior_feedback),
+            "requests_are_evidence": False,
+            "unobserved_requests_are_not_marked_resolved": True,
+        }
+
         dependencies = sorted({
             str(item.get("finding_id"))
             for item in semantics if item.get("finding_id")
@@ -1502,9 +1634,13 @@ class MemorySpecialist(_ReferenceSpecialist):
                 for item in batch.items
             ),
             "encoding": encoding_report,
+            "feedback": feedback_diagnostics,
             "current_interpretation_persisted_as_semantic_fact": False,
         }
-        if not findings and not encoding_report.get("write_performed"):
+        feedback_activity = bool(
+            persisted_feedback or relevant_prior_feedback
+        )
+        if not findings and not encoding_report.get("write_performed") and not feedback_activity:
             return ModuleResult(
                 module_id=self.module_id,
                 module_version=_BLACKBOARD_PACKAGE_VERSION,
@@ -1520,6 +1656,7 @@ class MemorySpecialist(_ReferenceSpecialist):
             provenance={
                 "source": "point7_memory_integration",
                 "long_term_store_mutated": bool(encoding_report.get("write_performed")),
+                "feedback_event_store_mutated": bool(persisted_feedback),
                 "current_sequence_excluded_from_recall": True,
             },
         )

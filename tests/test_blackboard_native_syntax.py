@@ -406,3 +406,108 @@ def test_memory_specialist_rejects_encoding_when_semantic_interpretation_is_unre
     assert result.diagnostics["encoding"]["reason"] == "unresolved_or_hypothetical_content"
     assert store.episodes() == []
     store.close()
+
+
+def test_memory_specialist_persists_semantic_feedback_requests_idempotently():
+    """Persist missing-context requests as open feedback events, not as supporting evidence."""
+    from ore_language_comprehension.point07 import Point7MemoryStore
+
+    store = Point7MemoryStore(":memory:")
+    specialist = MemorySpecialist(memory_store=store)
+    inputs = {
+        "input_root": SimpleNamespace(payload={
+            "task_id": "feedback-task",
+            "goal": "disambiguate a word",
+            "text": "They saw a bat",
+            "tokens": [{"token": item} for item in ("They", "saw", "a", "bat")],
+        }),
+        "workspace_snapshot": SimpleNamespace(payload={
+            "state": {
+                "semantic_hypotheses": [{
+                    "finding_id": "semantic-ambiguous-1",
+                    "predicate": "saw",
+                    "agent": "they",
+                    "patient": "bat",
+                    "semantic_concept_ids": [],
+                    "semantic_roles": {},
+                    "usg_feedback_requests": [{
+                        "target_module": "ore.blackboard.lexical_specialist",
+                        "feedback_kind": "MISSING_DISAMBIGUATING_CONTEXT",
+                        "query": "bat",
+                        "record_id": "meaning:bat",
+                        "reason": "multiple meanings remain without context",
+                    }],
+                }],
+                "unresolved_questions": [{
+                    "status": "unresolved",
+                    "resolved": False,
+                }],
+            },
+        }),
+    }
+
+    first = specialist.execute(inputs, SimpleNamespace(run_id="feedback-run-1"))
+    first_events = store.feedback_events()
+    second = specialist.execute(inputs, SimpleNamespace(run_id="feedback-run-2"))
+    second_events = store.feedback_events()
+
+    assert first.status is ModuleStatus.SUCCESS
+    assert first.diagnostics["feedback"]["persisted_count"] == 1
+    assert len(first_events) == 1
+    assert first_events[0]["event_type"] == "corrective_feedback_request"
+    assert first_events[0]["status"] == "open"
+    assert first_events[0]["is_evidence_for_a_hypothesis"] is False
+    assert first_events[0]["is_resolution"] is False
+    assert second.diagnostics["feedback"]["persisted_count"] == 0
+    assert second.diagnostics["feedback"]["duplicate_open_requests_skipped"] == 1
+    assert len(second_events) == 1
+    store.close()
+
+
+def test_memory_specialist_surfaces_matching_prior_open_feedback_without_claiming_resolution():
+    """A later task can inspect a related open feedback event without treating it as new evidence."""
+    from ore_language_comprehension.point07 import Point7MemoryStore
+
+    store = Point7MemoryStore(":memory:")
+    store.add_feedback("earlier-task", {
+        "feedback_key": "prior-bat-context",
+        "event_type": "corrective_feedback_request",
+        "target_module": "ore.blackboard.lexical_specialist",
+        "feedback_kind": "MISSING_DISAMBIGUATING_CONTEXT",
+        "query": "bat",
+        "record_id": "meaning:bat",
+        "reason": "the prior task did not provide disambiguating context",
+        "status": "open",
+        "is_evidence_for_a_hypothesis": False,
+        "is_resolution": False,
+    })
+    specialist = MemorySpecialist(memory_store=store)
+    inputs = {
+        "input_root": SimpleNamespace(payload={
+            "task_id": "later-bat-task",
+            "goal": "understand a word",
+            "text": "A bat flew outside",
+            "tokens": [{"token": item} for item in ("A", "bat", "flew", "outside")],
+        }),
+        "workspace_snapshot": SimpleNamespace(payload={"state": {
+            "semantic_hypotheses": [{
+                "finding_id": "semantic-later-bat",
+                "predicate": "flew",
+                "agent": "bat",
+                "patient": None,
+                "semantic_roles": {},
+            }],
+            "unresolved_questions": [],
+        }}),
+    }
+
+    result = specialist.execute(inputs, SimpleNamespace(run_id="feedback-read-run"))
+
+    assert result.status is ModuleStatus.SUCCESS
+    feedback = result.diagnostics["feedback"]
+    assert feedback["prior_matching_open_request_count"] == 1
+    assert feedback["prior_matching_open_requests"][0]["feedback_kind"] == "MISSING_DISAMBIGUATING_CONTEXT"
+    assert feedback["requests_are_evidence"] is False
+    assert feedback["unobserved_requests_are_not_marked_resolved"] is True
+    assert len(store.feedback_events()) == 1
+    store.close()

@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 from ore_blackboard.native_specialists import NativeSyntaxSpecialist
-from ore_blackboard.specialists import SemanticSpecialist
+from ore_blackboard.specialists import MemorySpecialist, SemanticSpecialist
 from ore_contracts.module_protocol import ModuleStatus
 from ore_semantic.contracts import SemanticConcept
 from ore_semantic_composition import PredicateFrame
@@ -205,7 +205,9 @@ def test_semantic_specialist_runs_native_composition_with_usg_concepts_and_execu
     assert native["diagnostics"]["predicate_frame_inventory_size"] == 1
     assert native["sentence_representation"]["representation_type"] == "typed_sentence_semantic_graph"
     assert native["blackboard_integration"]["predicate_frames"][0]["frame_id"] == "usg-frame-opened"
-    assert native["blackboard_integration"]["predicate_frames"][0]["used_by_native_compositor"] is True
+    assert native["blackboard_integration"]["predicate_frames"][0]["passed_to_native_compositor"] is True
+    frame_operation = next(item for item in native["operation_trace"] if item["operation_id"] == "SMC-014")
+    assert frame_operation["output"]["caller_supplied_frames"] == 1
     assert native["metadata"]["evidence_records"][0]["verified_fact"] is False
     assert payload["usg_evidence"][0]["evidence_id"] == "usg-evidence-opened"
     assert payload["usg_evidence"][0]["verified_fact"] is False
@@ -249,3 +251,158 @@ def test_native_semantic_composition_excludes_unresolved_usg_concepts_without_dr
             "concept_ids_not_in_active_inventory": ["concept:unresolved"],
         }
     ]
+
+
+def test_memory_specialist_uses_point7_retrieval_without_writing_by_default():
+    """Read prior episodic memories through the Point 7 adapters without encoding this task."""
+    from ore_language_comprehension.point07 import Point7MemoryStore
+
+    store = Point7MemoryStore(":memory:")
+    store.add_episode("older-task", {
+        "event_core": {
+            "text": "Lina adopted a puppy at the animal shelter",
+            "predicate": "adopted",
+            "participants_and_roles": {"agent": "Lina", "patient": "puppy"},
+        },
+        "relations": [{"subject": "Lina", "predicate": "adopted", "object": "puppy"}],
+        "context": {"place": "animal shelter"},
+        "trace_strength": 0.85,
+        "confidence_by_component": [0.9],
+        "source_provenance": ["witnessed"],
+    })
+    specialist = MemorySpecialist(memory_store=store)
+    inputs = {
+        "input_root": SimpleNamespace(payload={
+            "task_id": "current-task",
+            "goal": "understand an adoption event",
+            "text": "Lina adopted a puppy at the animal shelter",
+            "tokens": [{"token": item} for item in ("Lina", "adopted", "puppy", "shelter")],
+        }),
+        "workspace_snapshot": SimpleNamespace(payload={
+            "state": {
+                "semantic_hypotheses": [{
+                    "finding_id": "semantic-finding",
+                    "predicate": "adopted",
+                    "agent": "Lina",
+                    "patient": "puppy",
+                    "semantic_concept_ids": ["concept:adopt"],
+                    "semantic_roles": {},
+                }],
+            },
+        }),
+    }
+    before = len(store.episodes())
+    result = specialist.execute(inputs, SimpleNamespace(run_id="memory-read-only"))
+
+    assert result.status is ModuleStatus.SUCCESS
+    assert result.diagnostics["processor"] == "ore_memory_integration.MemoryRetrievalCoordinator"
+    assert result.diagnostics["retrieval"]["same_sequence_excluded"] is True
+    assert result.diagnostics["retrieved_count"] == 1
+    memory = result.artifacts[0].payload["findings"][0]["payload"]
+    assert memory["memory_type"] == "episodic"
+    assert memory["verification_status"] == "stored_episode"
+    assert memory["active_for_working_memory"] is True
+    assert len(store.episodes()) == before
+    store.close()
+
+
+def test_memory_specialist_encodes_only_with_explicit_request_and_policy_approval():
+    """Persist a source-labelled episode only when the task explicitly authorizes encoding."""
+    from ore_language_comprehension.point07 import Point7MemoryStore
+
+    store = Point7MemoryStore(":memory:")
+    specialist = MemorySpecialist(memory_store=store)
+    inputs = {
+        "input_root": SimpleNamespace(payload={
+            "task_id": "encode-task",
+            "goal": "understand a sentence",
+            "text": "Lina adopted a puppy",
+            "tokens": [{"token": item} for item in ("Lina", "adopted", "puppy")],
+        }),
+        "workspace_snapshot": SimpleNamespace(payload={
+            "state": {
+                "semantic_hypotheses": [{
+                    "finding_id": "semantic-finding",
+                    "predicate": "adopted",
+                    "agent": "Lina",
+                    "patient": "puppy",
+                    "semantic_concept_ids": ["concept:adopt"],
+                    "semantic_roles": {
+                        "Agent": {"word": "Lina", "link_status": "LINKED"},
+                        "Patient": {"word": "puppy", "link_status": "LINKED"},
+                    },
+                    "native_semantic_composition": {
+                        "propositions": [{"predicate": "adopted", "agent": "Lina", "patient": "puppy"}],
+                        "sentence_representation": {"nodes": [{"id": "Lina"}, {"id": "puppy"}], "edges": []},
+                    },
+                }],
+                "unresolved_questions": [],
+            },
+        }),
+        "memory_store": SimpleNamespace(payload={
+            "episodes": [],
+            "encoding_request": {
+                "requested": True,
+                "payload": {
+                    "source_provenance": ["explicit"],
+                    "confidence": 0.9,
+                    "event_core": {"predicate": "adopted"},
+                },
+            },
+        }),
+    }
+
+    result = specialist.execute(inputs, SimpleNamespace(run_id="memory-encode"))
+    records = store.episodes()
+
+    assert result.status is ModuleStatus.SUCCESS
+    assert result.diagnostics["encoding"]["requested"] is True
+    assert result.diagnostics["encoding"]["allowed"] is True
+    assert result.diagnostics["encoding"]["write_performed"] is True
+    assert len(records) == 1
+    assert records[0]["sequence_id"] == "encode-task"
+    assert records[0]["event_core"]["text"] == "Lina adopted a puppy"
+    assert records[0]["event_core"]["ore_semantic_interpretations"][0]["predicate"] == "adopted"
+    assert result.diagnostics["current_interpretation_persisted_as_semantic_fact"] is False
+    store.close()
+
+
+def test_memory_specialist_rejects_encoding_when_semantic_interpretation_is_unresolved():
+    """An explicit save request cannot override the blackboard's unresolved interpretation state."""
+    from ore_language_comprehension.point07 import Point7MemoryStore
+
+    store = Point7MemoryStore(":memory:")
+    specialist = MemorySpecialist(memory_store=store)
+    inputs = {
+        "input_root": SimpleNamespace(payload={
+            "task_id": "unresolved-encode-task",
+            "goal": "understand a sentence",
+            "text": "They saw a bat",
+            "tokens": [{"token": item} for item in ("They", "saw", "a", "bat")],
+        }),
+        "workspace_snapshot": SimpleNamespace(payload={
+            "state": {
+                "semantic_hypotheses": [
+                    {"finding_id": "reading-1", "predicate": "saw", "agent": "they", "patient": "bat"},
+                    {"finding_id": "reading-2", "predicate": "saw", "agent": "they", "patient": "bat"},
+                ],
+                "unresolved_questions": [{"status": "unresolved", "resolved": False}],
+            },
+        }),
+        "memory_store": SimpleNamespace(payload={
+            "episodes": [],
+            "encoding_request": {
+                "requested": True,
+                "payload": {"source_provenance": ["explicit"], "confidence": 0.95},
+            },
+        }),
+    }
+
+    result = specialist.execute(inputs, SimpleNamespace(run_id="memory-encode-unresolved"))
+
+    assert result.status is ModuleStatus.ABSTAINED
+    assert result.diagnostics["encoding"]["requested"] is True
+    assert result.diagnostics["encoding"]["allowed"] is False
+    assert result.diagnostics["encoding"]["reason"] == "unresolved_or_hypothetical_content"
+    assert store.episodes() == []
+    store.close()

@@ -91,9 +91,15 @@ def _validate_input_root_payload(payload: Any) -> bool | None:
 
 def _validate_memory_store_payload(payload: Any) -> bool | None:
     """Validate memory-store artifact payloads."""
-    if not isinstance(payload, Mapping):
+    if not isinstance(payload, Mapping) or not isinstance(payload.get("episodes"), list):
         return False
-    return isinstance(payload.get("episodes"), list)
+    request = payload.get("encoding_request")
+    if request is not None:
+        if not isinstance(request, Mapping) or not isinstance(request.get("requested", False), bool):
+            return False
+        if not isinstance(request.get("payload", {}), Mapping):
+            return False
+    return True
 
 
 def _validate_verification_rules_payload(payload: Any) -> bool | None:

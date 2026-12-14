@@ -1159,26 +1159,93 @@ class SemanticSpecialist(_ReferenceSpecialist):
         )
 
 
+class _BlackboardMemoryStoreView:
+    """Expose persistent Point 7 memories and task-local examples through one read interface."""
+
+    def __init__(self, persistent_store: Any | None, supplied_episodes: Any = ()) -> None:
+        """Bind a caller-owned Point 7 store and immutable task-level episode examples."""
+        self.persistent_store = persistent_store
+        self.supplied_episodes = tuple(dict(item) for item in supplied_episodes or ())
+
+    def episodes(self) -> list[dict[str, Any]]:
+        """Return persistent episodes plus normalized task-local examples without mutating either."""
+        records = (
+            [dict(item) for item in self.persistent_store.episodes()]
+            if self.persistent_store is not None else []
+        )
+        for index, raw in enumerate(self.supplied_episodes):
+            item = dict(raw)
+            item.setdefault("trace_id", str(item.get("memory_id") or f"caller-memory-{index}"))
+            item.setdefault("sequence_id", "caller_supplied_memory")
+            item.setdefault("event_core", {
+                "text": item.get("text", item.get("summary", "")),
+                "keywords": list(item.get("keywords", ())),
+            })
+            item.setdefault("trace_strength", 0.5)
+            item.setdefault("confidence", 0.5)
+            item.setdefault("source_reference", "caller_supplied_memory_store")
+            item.setdefault("source_provenance", ["reported"])
+            item.setdefault("relations", ())
+            item.setdefault("context", {})
+            records.append(item)
+        return records
+
+    def semantic_records(self) -> list[dict[str, Any]]:
+        """Return semantic records only from the persistent Point 7 store."""
+        if self.persistent_store is None:
+            return []
+        return [dict(item) for item in self.persistent_store.semantic_records()]
+
+    def add_episode(self, sequence_id: str, payload: Mapping[str, Any]) -> str:
+        """Persist an explicitly authorized episode through the caller-owned Point 7 store."""
+        if self.persistent_store is None:
+            raise RuntimeError("durable Point 7 memory store is not configured")
+        return self.persistent_store.add_episode(sequence_id, payload)
+
+
 class MemorySpecialist(_ReferenceSpecialist):
-    """Retrieve caller-supplied episodic memories relevant to the current content."""
+    """Retrieve prior Point 7 memories and explicitly encode supported episodic records."""
 
     module_id = "ore.blackboard.memory_specialist"
     write_fields = {"memory_out": "retrieved_memories"}
-    subscription_fields = ("semantic_hypotheses",)
-    sensitivity_weights = {"semantic_hypotheses": 1.0}
+    subscription_fields = ("semantic_hypotheses", "unresolved_questions")
+    sensitivity_weights = {"semantic_hypotheses": 1.0, "unresolved_questions": 0.7}
     activation_threshold = 0.5
 
+    def __init__(self, memory_store: Any | None = None, config: Any | None = None) -> None:
+        """Bind an optional caller-owned Point 7 store; retrieval remains read-only by default."""
+        from ore_memory_integration import MemoryIntegrationConfig
+
+        if memory_store is not None:
+            required = ("episodes", "semantic_records", "add_episode")
+            missing = [name for name in required if not callable(getattr(memory_store, name, None))]
+            if missing:
+                raise TypeError(
+                    "memory_store must implement the Point7MemoryStore interface; "
+                    f"missing methods: {missing}"
+                )
+        self.memory_store = memory_store
+        self.memory_config = config or MemoryIntegrationConfig()
+        self.encoding_policy = None
+
     def describe(self) -> ModuleManifest:
-        """Return this specialist's validated manifest (Step 6)."""
+        """Return the specialist declaration for native Point 7 memory integration."""
         return ModuleManifest(
             identity=ModuleIdentity(
                 module_id=self.module_id,
                 module_version=_BLACKBOARD_PACKAGE_VERSION,
-                module_name="Reference memory retrieval specialist",
+                module_name="Point 7 episodic and semantic memory specialist",
                 package_path=self.package_path,
             ),
-            responsibilities=("Retrieve caller-supplied episodic memories for current content.",),
+            responsibilities=(
+                "Retrieve prior episodic and semantic records through ORE's Point 7 memory adapters.",
+                "Use semantic propositions, roles, concepts and current task goals as retrieval cues.",
+                "Keep accepted semantic knowledge separate from pending or unresolved candidates.",
+                "Encode episodic input only after an explicit task-level request and provenance-policy approval.",
+            ),
             input_ports=(
+                InputPort("input_root", BLACKBOARD_INPUT_CONTRACT, ("1.0.0",),
+                          required=True, expected_data_type="builtins.dict"),
                 InputPort("workspace_snapshot", BLACKBOARD_SNAPSHOT_CONTRACT, ("1.0.0",),
                           required=True, expected_data_type="builtins.dict"),
                 InputPort("memory_store", BLACKBOARD_MEMORY_STORE_CONTRACT, ("1.0.0",),
@@ -1186,79 +1253,270 @@ class MemorySpecialist(_ReferenceSpecialist):
             ),
             output_ports=(
                 OutputPort("memory_out", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
-                           "builtins.dict", "Retrieved episodic memory findings."),
+                           "builtins.dict", "Ranked episodic and semantic memory evidence."),
             ),
             capabilities=("memory.episodic_retrieval",),
+            dependencies=(ModuleDependency("ore.blackboard.semantic_specialist", required=True),),
             limitations=(
-                "Read-only retrieval of caller-supplied episodes; no durable memory writes.",
+                "A persistent Point7MemoryStore must be injected to enable durable reads and writes.",
+                "Current inputs are never encoded unless memory_encoding_request.requested is explicitly true.",
+                "Encoding stores episodic records only; it does not promote sentence interpretations into accepted semantic knowledge.",
+                "Text-derived blackboard representations are not fabricated into sensory vectors for the separate hippocampal feature encoder.",
+                "Retrieval scores rank cue compatibility and are not probabilities of truth or memory accuracy.",
             ),
         )
 
-    def execute(self, inputs: Mapping[str, Any], context: Any) -> ModuleResult:
-        """Retrieve matching episodes or abstain when no store was supplied."""
-        if "memory_store" not in inputs:
-            return ModuleResult(
-                module_id=self.module_id,
-                module_version=_BLACKBOARD_PACKAGE_VERSION,
-                status=ModuleStatus.ABSTAINED,
-                diagnostics={"reason": "memory_store_not_supplied"},
-            )
-        episodes = inputs["memory_store"].payload["episodes"]
-        state = inputs["workspace_snapshot"].payload["state"]
-        semantics = state.get("semantic_hypotheses", [])
-        content_words: set[str] = set()
+    @staticmethod
+    def _semantic_cues(semantics: list[Mapping[str, Any]]) -> tuple[dict[str, Any], set[str], list[dict[str, Any]]]:
+        """Extract transparent event cues and compact semantic graph records from hypotheses."""
+        event_cues: dict[str, Any] = {"propositions": [], "relations": [], "concept_ids": []}
+        lexical_cues: set[str] = set()
+        interpretation_records: list[dict[str, Any]] = []
         for structure in semantics:
-            for key in ("predicate", "agent"):
+            record = {
+                key: structure.get(key)
+                for key in ("predicate", "agent", "patient", "semantic_roles", "semantic_concept_ids")
+                if structure.get(key) is not None
+            }
+            if record:
+                event_cues["propositions"].append(record)
+            for key in ("predicate", "agent", "patient"):
                 value = structure.get(key)
                 if value:
-                    content_words.add(str(value).casefold())
-            for key in ("agent_sense", "patient_sense"):
-                value = structure.get(key)
-                if value:
-                    content_words.update(
+                    lexical_cues.update(
                         token.casefold() for token in re.findall(r"\w+", str(value))
                     )
-        findings: list[dict[str, Any]] = []
-        dependencies: set[str] = set()
+            event_cues["concept_ids"].extend(
+                str(item) for item in structure.get("semantic_concept_ids", ()) if item
+            )
+            native = structure.get("native_semantic_composition")
+            if isinstance(native, Mapping):
+                graph = native.get("sentence_representation", {})
+                if isinstance(graph, Mapping):
+                    nodes = graph.get("nodes", ())
+                    edges = graph.get("edges", ())
+                    event_cues["relations"].extend(
+                        dict(item) for item in edges if isinstance(item, Mapping)
+                    )
+                    record["semantic_graph_node_count"] = len(nodes) if isinstance(nodes, (list, tuple)) else 0
+                record["native_propositions"] = [
+                    dict(item) for item in native.get("propositions", ())
+                    if isinstance(item, Mapping)
+                ]
+            interpretation_records.append(record)
+        event_cues["concept_ids"] = sorted(set(event_cues["concept_ids"]))
+        return event_cues, lexical_cues, interpretation_records
+
+    @staticmethod
+    def _has_unresolved_interpretation(
+        semantics: list[Mapping[str, Any]], unresolved_questions: list[Mapping[str, Any]],
+    ) -> bool:
+        """Prevent durable encoding when the active reading contains unresolved ambiguity or conflict."""
+        if len(semantics) != 1:
+            return True
+        nonfinal = {
+            "MISSING", "AMBIGUOUS", "CONFLICTED", "CONTRADICTED",
+            "UNRESOLVED", "CANDIDATE", "NEUTRAL", "UNASSESSED", "UNLINKED",
+        }
         for structure in semantics:
-            if structure.get("finding_id"):
-                dependencies.add(structure["finding_id"])
-        for episode in episodes:
-            keywords = {str(item).casefold() for item in episode.get("keywords", ())}
-            matched = sorted(keywords & content_words)
-            relevance = len(matched) / max(1, len(keywords)) if keywords else 0.0
-            if relevance <= 0:
-                continue
-            findings.append({
-                "field": "retrieved_memories",
-                "finding_type": "episodic_memory",
-                "payload": {
-                    "memory_id": episode.get("memory_id"),
-                    "summary": episode.get("text"),
-                    "matched_keywords": matched,
-                    "relevance_score": round(relevance, 3),
-                },
-                "source": "caller_supplied_memory_store",
-                "rules_applied": ("keyword_overlap_retrieval",),
-                "dependencies": sorted(dependencies),
-                "confidence": min(1.0, relevance),
-            })
-        if not findings:
+            if structure.get("evidence_conflict") or structure.get("unresolved", False):
+                return True
+            if str(structure.get("evidence_assertion_status", "")).upper() in nonfinal:
+                return True
+            roles = structure.get("semantic_roles", {})
+            if isinstance(roles, Mapping) and any(
+                str(item.get("link_status", "UNLINKED")).upper() in nonfinal
+                for item in roles.values() if isinstance(item, Mapping)
+            ):
+                return True
+        return any(
+            item.get("resolved") is False
+            or str(item.get("status", "")).casefold() == "unresolved"
+            for item in unresolved_questions
+        )
+
+    def execute(self, inputs: Mapping[str, Any], context: Any) -> ModuleResult:
+        """Retrieve through Point 7 and apply provenance-gated optional episodic encoding."""
+        from ore_memory_integration import (
+            MemoryEncodingPolicy,
+            MemoryQuery,
+            MemoryRetrievalCoordinator,
+            WorkingMemoryAdapter,
+        )
+
+        root = inputs["input_root"].payload
+        snapshot = inputs["workspace_snapshot"].payload
+        state = snapshot["state"]
+        semantics = [
+            item for item in state.get("semantic_hypotheses", ())
+            if isinstance(item, Mapping)
+        ]
+        unresolved_questions = [
+            item for item in state.get("unresolved_questions", ())
+            if isinstance(item, Mapping)
+        ]
+        persistent_store = self.memory_store
+        supplied = (
+            inputs["memory_store"].payload.get("episodes", ())
+            if "memory_store" in inputs else ()
+        )
+        memory_store = (
+            _BlackboardMemoryStoreView(persistent_store, supplied)
+            if persistent_store is not None or supplied else None
+        )
+        if memory_store is None:
             return ModuleResult(
                 module_id=self.module_id,
                 module_version=_BLACKBOARD_PACKAGE_VERSION,
                 status=ModuleStatus.ABSTAINED,
-                diagnostics={"reason": "no episode matched current content"},
+                diagnostics={"reason": "point7_memory_store_not_configured_or_supplied"},
+            )
+
+        text = str(root.get("text", ""))
+        task_id = str(root.get("task_id") or getattr(context, "task_id", "") or context.run_id)
+        goal = str(root.get("goal") or "understand_sentence")
+        event_cues, semantic_words, interpretation_records = self._semantic_cues(semantics)
+        token_values = [
+            str(item.get("token", "")) for item in root.get("tokens", ())
+            if isinstance(item, Mapping) and item.get("token")
+        ]
+        lexical_cues = tuple(dict.fromkeys(
+            [*token_values, *sorted(semantic_words)]
+        ))
+        context_ids = sorted({
+            str(item)
+            for structure in semantics
+            for item in structure.get("context_ids", ())
+            if item
+        })
+        query = MemoryQuery(
+            sequence_id=task_id,
+            text=text,
+            goal=goal,
+            lexical_cues=lexical_cues,
+            event_cues=event_cues,
+            context_cues={"goal": goal, "context_ids": context_ids},
+            retrieval_limit=self.memory_config.max_retrieval_items,
+        )
+        batch = MemoryRetrievalCoordinator(memory_store, self.memory_config).retrieve(query)
+        selected = WorkingMemoryAdapter(self.memory_config).select(batch.items, goal, text)
+        active_ids = {item.memory_id for item in selected}
+
+        encoding_report: dict[str, Any] = {
+            "requested": False,
+            "allowed": False,
+            "write_performed": False,
+            "reason": "encoding_not_requested",
+        }
+        encoding_request = (
+            inputs["memory_store"].payload.get("encoding_request", {})
+            if "memory_store" in inputs else {}
+        )
+        if isinstance(encoding_request, Mapping) and encoding_request.get("requested") is True:
+            caller_payload = encoding_request.get("payload", {})
+            safe_payload = dict(caller_payload) if isinstance(caller_payload, Mapping) else {}
+            safe_payload["unresolved"] = bool(
+                safe_payload.get("unresolved", False)
+                or self._has_unresolved_interpretation(semantics, unresolved_questions)
+            )
+            policy = MemoryEncodingPolicy(self.memory_config)
+            encoding_report = {
+                **policy.evaluate(requested=True, payload=safe_payload),
+                "requested": True,
+                "store_available": persistent_store is not None,
+            }
+            if encoding_report.get("allowed") and persistent_store is None:
+                encoding_report.update({
+                    "allowed": False,
+                    "reason": "durable_point7_store_not_injected",
+                    "write_performed": False,
+                })
+            elif encoding_report.get("allowed"):
+                existing = next((
+                    item for item in persistent_store.episodes()
+                    if str(item.get("sequence_id", "")) == task_id
+                ), None)
+                if existing is not None:
+                    encoding_report.update({
+                        "write_performed": False,
+                        "memory_id": str(existing.get("trace_id", "")),
+                        "reason": "sequence_already_encoded_idempotently",
+                    })
+                else:
+                    episode_payload = dict(safe_payload)
+                    event_core = dict(episode_payload.get("event_core", {}))
+                    event_core.setdefault("text", text)
+                    event_core["ore_semantic_interpretations"] = interpretation_records
+                    episode_payload["event_core"] = event_core
+                    episode_payload.setdefault("context", {"goal": goal})
+                    episode_payload["encoding_method"] = "point7_provenance_gated_episodic_storage"
+                    memory_id = persistent_store.add_episode(task_id, episode_payload)
+                    encoding_report.update({
+                        "write_performed": True,
+                        "memory_id": memory_id,
+                        "reason": "explicit_supported_learning_request",
+                    })
+
+        dependencies = sorted({
+            str(item.get("finding_id"))
+            for item in semantics if item.get("finding_id")
+        })
+        findings: list[dict[str, Any]] = []
+        for evidence in batch.items:
+            payload = evidence.to_dict()
+            payload["active_for_working_memory"] = evidence.memory_id in active_ids
+            payload["relevance_score_is_probability"] = False
+            findings.append({
+                "field": "retrieved_memories",
+                "finding_type": f"{evidence.memory_type}_memory",
+                "payload": payload,
+                "source": "point7_memory_retrieval" if persistent_store is not None else "caller_supplied_memory_store",
+                "rules_applied": (
+                    "point7_episodic_and_semantic_retrieval",
+                    "same_sequence_exclusion",
+                    "verification_state_preservation",
+                    "bounded_working_memory_selection",
+                    "source_independence_preservation",
+                ),
+                "dependencies": dependencies,
+                "confidence": evidence.confidence,
+            })
+
+        diagnostics = {
+            "processor": "ore_memory_integration.MemoryRetrievalCoordinator",
+            "point7_store_available": persistent_store is not None,
+            "retrieval": batch.diagnostics,
+            "retrieved_count": len(batch.items),
+            "active_working_memory_reference_ids": sorted(active_ids),
+            "working_memory_context": WorkingMemoryAdapter(self.memory_config).to_context(selected),
+            "episodic_count": sum(item.memory_type == "episodic" for item in batch.items),
+            "semantic_count": sum(item.memory_type == "semantic" for item in batch.items),
+            "pending_semantic_count": sum(
+                item.memory_type == "semantic"
+                and item.verification_status.casefold() not in {"accepted", "verified"}
+                for item in batch.items
+            ),
+            "encoding": encoding_report,
+            "current_interpretation_persisted_as_semantic_fact": False,
+        }
+        if not findings and not encoding_report.get("write_performed"):
+            return ModuleResult(
+                module_id=self.module_id,
+                module_version=_BLACKBOARD_PACKAGE_VERSION,
+                status=ModuleStatus.ABSTAINED,
+                diagnostics=diagnostics | {"reason": "no_relevant_memory_retrieved_or_encoded"},
             )
         return ModuleResult(
             module_id=self.module_id,
             module_version=_BLACKBOARD_PACKAGE_VERSION,
             status=ModuleStatus.SUCCESS,
-            artifacts=(self._batch(
-                findings, context.run_id, self.module_id, {"retrieved": len(findings)},
-            ),),
-            diagnostics={"retrieved": len(findings)},
-            provenance={"source": "caller_supplied_memory_store"},
+            artifacts=(self._batch(findings, context.run_id, self.module_id, diagnostics),),
+            diagnostics=diagnostics,
+            provenance={
+                "source": "point7_memory_integration",
+                "long_term_store_mutated": bool(encoding_report.get("write_performed")),
+                "current_sequence_excluded_from_recall": True,
+            },
         )
 
 
@@ -1420,12 +1678,12 @@ class VerificationSpecialist(_ReferenceSpecialist):
         )
 
 
-def default_specialists() -> tuple[Any, ...]:
+def default_specialists(*, memory_store: Any | None = None) -> tuple[Any, ...]:
     """Return the production blackboard specialists backed by native ORE processors.
 
-    The lexical, semantic, memory and verification demonstrators remain available
-    for controlled comparison. The default syntax stage now delegates to the
-    repository's native nine-stage ORE syntax processor.
+    The lexical and verification specialists remain reference implementations;
+    syntax and semantic composition use native ORE processors. An optional
+    caller-owned Point 7 store enables persistent memory retrieval and encoding.
     """
     from .native_specialists import NativeSyntaxSpecialist
 
@@ -1433,7 +1691,7 @@ def default_specialists() -> tuple[Any, ...]:
         LexicalSpecialist(),
         NativeSyntaxSpecialist(),
         SemanticSpecialist(),
-        MemorySpecialist(),
+        MemorySpecialist(memory_store=memory_store),
         VerificationSpecialist(),
     )
 

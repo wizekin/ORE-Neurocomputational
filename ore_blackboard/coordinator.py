@@ -107,6 +107,7 @@ class BlackboardCoordinator:
         catalog: ContractCatalog | None = None,
         repository_root: str | Path | None = None,
         logger_database_path: str | Path | None = None,
+        memory_store: Any | None = None,
     ) -> None:
         """Bind the shared catalog, registry, specialists, and coordination policy."""
         self.policy = policy or BlackboardPolicy()
@@ -115,7 +116,7 @@ class BlackboardCoordinator:
         register_usg_contracts(self.catalog)
         self.registry = ModuleRegistry(self.catalog)
         self.specialists = tuple(
-            specialists if specialists is not None else default_specialists()
+            specialists if specialists is not None else default_specialists(memory_store=memory_store)
         )
         self.repository_root = (
             Path(repository_root).resolve()
@@ -578,12 +579,13 @@ class BlackboardCoordinator:
         # Step 7 - construct the dependency and compatibility graph.
         snapshot = workspace.snapshot()
         planning_artifacts: dict[str, Any] = {
-            "input_root": build_input_root_artifact(input_root, run_id, request.task_id),
+            "input_root": build_input_root_artifact(input_root, run_id, request.task_id, request.goal),
             "workspace_snapshot": build_snapshot_artifact(snapshot, run_id),
         }
-        if request.memory_store:
+        if request.memory_store is not None or request.memory_encoding_request is not None:
             planning_artifacts["memory_store"] = build_memory_artifact(
-                tuple(request.memory_store), run_id,
+                tuple(request.memory_store or ()), run_id,
+                encoding_request=request.memory_encoding_request,
             )
         if request.verification_rules:
             planning_artifacts["verification_rules"] = build_rules_artifact(

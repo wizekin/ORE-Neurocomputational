@@ -118,7 +118,7 @@ def build_snapshot_artifact(
 
 
 def build_input_root_artifact(
-    input_root, run_id: str, task_id: str = "",
+    input_root, run_id: str, task_id: str = "", goal: str = "",
 ) -> ContractArtifact:
     """Wrap the immutable input root as a typed input artifact (Steps 4, 10)."""
     from .bridge import BLACKBOARD_CONTRACT_VERSION, BLACKBOARD_INPUT_CONTRACT
@@ -130,6 +130,7 @@ def build_input_root_artifact(
         ),
         payload={
             "task_id": task_id,
+            "goal": goal,
             "text": input_root.primary_text(),
             "input_digest": input_root.input_digest,
             "tokens": [
@@ -148,7 +149,10 @@ def build_input_root_artifact(
     )
 
 
-def build_memory_artifact(episodes: tuple[Mapping[str, Any], ...], run_id: str) -> ContractArtifact:
+def build_memory_artifact(
+    episodes: tuple[Mapping[str, Any], ...], run_id: str,
+    encoding_request: Mapping[str, Any] | None = None,
+) -> ContractArtifact:
     """Wrap caller-supplied episodic memories as a typed input artifact (Step 1 input 5)."""
     from .bridge import BLACKBOARD_CONTRACT_VERSION, BLACKBOARD_MEMORY_STORE_CONTRACT
 
@@ -157,7 +161,10 @@ def build_memory_artifact(episodes: tuple[Mapping[str, Any], ...], run_id: str) 
             BLACKBOARD_MEMORY_STORE_CONTRACT, BLACKBOARD_CONTRACT_VERSION, run_id,
             "ore.blackboard.coordinator", {"memory_count": len(episodes)},
         ),
-        payload={"episodes": [dict(item) for item in episodes]},
+        payload={
+            "episodes": [dict(item) for item in episodes],
+            **({"encoding_request": dict(encoding_request)} if encoding_request is not None else {}),
+        },
         metadata={"caller_supplied": True},
     )
 

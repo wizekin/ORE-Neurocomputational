@@ -303,6 +303,7 @@ class BlackboardTaskRequest:
     usg_bundle: Mapping[str, Any] | None = None
     usg_expected_digest: str | None = None
     memory_store: tuple[Mapping[str, Any], ...] | None = None
+    memory_encoding_request: Mapping[str, Any] | None = None
     verification_rules: tuple[Mapping[str, Any], ...] | None = None
     retrieved_memories: tuple[Mapping[str, Any], ...] | None = None
     caller_evidence: tuple[Mapping[str, Any], ...] = ()
@@ -336,6 +337,20 @@ class BlackboardTaskRequest:
             raise ValueError("deadline_seconds must be finite and positive")
         if self.usg_bundle is not None and not isinstance(self.usg_bundle, Mapping):
             raise TypeError("usg_bundle must be a mapping (a USG-KNOWLEDGE bundle)")
+        if self.memory_encoding_request is not None:
+            if not isinstance(self.memory_encoding_request, Mapping):
+                raise TypeError("memory_encoding_request must be a mapping")
+            requested = self.memory_encoding_request.get("requested", False)
+            payload = self.memory_encoding_request.get("payload", {})
+            if not isinstance(requested, bool):
+                raise TypeError("memory_encoding_request.requested must be a boolean")
+            if not isinstance(payload, Mapping):
+                raise TypeError("memory_encoding_request.payload must be a mapping")
+            if requested and not payload:
+                raise ValueError("a requested memory encoding needs an explicit provenance-bearing payload")
+            object.__setattr__(self, "memory_encoding_request", {
+                "requested": requested, "payload": dict(payload),
+            })
         object.__setattr__(self, "required_capabilities", required)
         object.__setattr__(self, "optional_capabilities", optional)
         object.__setattr__(self, "execution_mode", mode)
@@ -364,6 +379,9 @@ class BlackboardTaskRequest:
             ),
             "memory_store": (
                 [dict(item) for item in self.memory_store] if self.memory_store else None
+            ),
+            "memory_encoding_request": (
+                dict(self.memory_encoding_request) if self.memory_encoding_request is not None else None
             ),
             "verification_rules": (
                 [dict(item) for item in self.verification_rules] if self.verification_rules else None

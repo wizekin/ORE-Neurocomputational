@@ -384,7 +384,10 @@ class RecurrentFeedbackController:
         diagnostics: list[dict[str, Any]],
     ) -> tuple[FeedbackEvidence, ...]:
         """Request read-only context/memory retrieval while keeping recalled items distinct from verified facts."""
-        if not any(word in report.conflict_type.casefold() for word in ("context", "knowledge", "memory")):
+        if not report.missing_information and not any(
+            word in report.conflict_type.casefold()
+            for word in ("context", "knowledge", "memory")
+        ):
             return ()
         return self._run_module(
             "memory_retrieval",
@@ -783,7 +786,10 @@ class RecurrentFeedbackController:
             record_operation(12, {"status": status})
         else:
             monitor_modules = ["confirmation_bias", "cognitive_heuristics"]
-            if any(word in conflict_report.conflict_type.casefold() for word in ("context", "knowledge")):
+            if (
+                conflict_report.missing_information
+                or any(word in conflict_report.conflict_type.casefold() for word in ("context", "knowledge", "memory"))
+            ):
                 monitor_modules.append("memory_retrieval")
             if conflict_report.missing_information:
                 monitor_modules.append("curiosity_motivation")

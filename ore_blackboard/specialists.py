@@ -737,7 +737,8 @@ class SemanticSpecialist(_ReferenceSpecialist):
         "lexical_hypotheses": 0.5, "syntactic_hypotheses": 0.8,
         "unresolved_questions": 0.7,
     }
-    activation_threshold = 0.5
+    # Dependency-driven stage: any non-zero lexical or syntactic update is relevant.
+    activation_threshold = 0.0
     usg_knowledge_domains = (
         "SEMANTIC", "RELATIONAL", "PREDICATE", "CONTEXT", "EVIDENCE",
         "SOURCE_PROVENANCE",
@@ -1933,9 +1934,10 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
 
     module_id = "ore.blackboard.corrective_learning_specialist"
     write_fields = {"corrective_out": "corrective_learning"}
-    subscription_fields = ("semantic_hypotheses",)
-    sensitivity_weights = {"semantic_hypotheses": 0.8}
-    activation_threshold = 0.5
+    subscription_fields = ("semantic_hypotheses", "unresolved_questions")
+    sensitivity_weights = {"semantic_hypotheses": 1.0, "unresolved_questions": 1.0}
+    # Typed corrective requests must not be stranded by a small relative delta.
+    activation_threshold = 0.0
 
     def __init__(
         self,
@@ -2085,7 +2087,9 @@ class VerificationSpecialist(_ReferenceSpecialist):
     sensitivity_weights = {
         "semantic_hypotheses": 1.0, "retrieved_memories": 0.5,
     }
-    activation_threshold = 0.5
+    # Verification follows semantic publication even when only a small fraction
+    # of a large hypothesis collection changed.
+    activation_threshold = 0.0
 
     def describe(self) -> ModuleManifest:
         """Return this specialist's validated manifest (Step 6)."""

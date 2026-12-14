@@ -495,8 +495,179 @@ class SyntaxSpecialist(_ReferenceSpecialist):
         )
 
 
+
+def _run_native_semantic_composition(
+    structure: Mapping[str, Any],
+    lexical: Mapping[str, Any],
+    routed: Any | None,
+    sequence_id: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Run ORE's native sentence compositor over current syntax and routed USG knowledge.
+
+    Only active concepts and executable, source-compiled predicate frames are
+    supplied to the compositor. Unresolved concepts and incomplete frames remain
+    available to the parallel USG evidence path; numeric features are never
+    inferred from labels, definitions, relations, or context text.
+    """
+    from ore_semantic_composition import (
+        SemanticCompositionConfig,
+        SemanticCompositionProcessor,
+        SemanticCompositionRequest,
+    )
+
+    syntax = structure.get("native_result")
+    if not isinstance(syntax, Mapping):
+        return None, {
+            "status": "skipped",
+            "reason": "native_syntax_result_unavailable",
+            "processor": "ore_semantic_composition.SemanticCompositionProcessor",
+        }
+    tokens = tuple(str(item) for item in syntax.get("tokens", ()) or ())
+    if not tokens:
+        return None, {
+            "status": "skipped",
+            "reason": "native_syntax_result_contains_no_tokens",
+            "processor": "ore_semantic_composition.SemanticCompositionProcessor",
+        }
+
+    raw_concepts = tuple(getattr(routed, "semantic_concepts", ()) or ()) if routed is not None else ()
+    concepts: list[Any] = []
+    excluded_unresolved: list[dict[str, str]] = []
+    seen_concept_ids: set[str] = set()
+    for concept in raw_concepts:
+        concept_id = str(getattr(concept, "concept_id", "") or "")
+        if not concept_id or concept_id in seen_concept_ids:
+            continue
+        verification = str(getattr(concept, "verified_by", "") or "")
+        if "USG_KNOWLEDGE_STATE:" in verification:
+            source_state = verification.split("USG_KNOWLEDGE_STATE:", 1)[1].split(";", 1)[0].strip()
+            if source_state == "UNRESOLVED":
+                excluded_unresolved.append({
+                    "concept_id": concept_id,
+                    "source_state": source_state,
+                })
+                continue
+        concepts.append(concept)
+        seen_concept_ids.add(concept_id)
+
+    concept_hypotheses: dict[int, tuple[str, ...]] = {}
+    unmatched_lexical_links: list[dict[str, Any]] = []
+    for index, token in enumerate(tokens):
+        token_records = lexical.get(token.casefold(), ()) if isinstance(lexical, Mapping) else ()
+        linked_ids = {
+            str(concept_id)
+            for record in token_records
+            if isinstance(record, Mapping)
+            for concept_id in (record.get("semantic_concept_ids", ()) or ())
+            if concept_id
+        }
+        available_ids = tuple(sorted(linked_ids.intersection(seen_concept_ids)))
+        if available_ids:
+            concept_hypotheses[index] = available_ids
+        missing_ids = tuple(sorted(linked_ids.difference(seen_concept_ids)))
+        if missing_ids:
+            unmatched_lexical_links.append({
+                "token_index": index,
+                "token": token,
+                "concept_ids_not_in_active_inventory": list(missing_ids),
+            })
+
+    frame_records = tuple(getattr(routed, "predicate_frames", ()) or ()) if routed is not None else ()
+    executable_frames: list[Any] = []
+    frame_sources: list[dict[str, Any]] = []
+    for record in frame_records:
+        native_frame = getattr(record, "ore_frame", None)
+        active = bool(getattr(record, "active", False))
+        status = str(getattr(record, "status", "PRESERVED_ONLY"))
+        used = active and status == "EXECUTABLE" and native_frame is not None
+        frame_sources.append({
+            "frame_id": str(getattr(record, "frame_id", "")),
+            "frame_key": str(getattr(record, "frame_key", "")),
+            "status": status,
+            "active": active,
+            "used_by_native_compositor": used,
+            "source_reference": str(
+                getattr(native_frame, "source_reference", "")
+                if native_frame is not None
+                else getattr(record, "source_reference", "")
+            ),
+        })
+        if used:
+            executable_frames.append(native_frame)
+
+    contexts = tuple(
+        item for item in (getattr(routed, "contexts", ()) or ())
+        if isinstance(getattr(item, "context_id", None), str)
+    ) if routed is not None else ()
+    evidence = tuple(
+        item for item in (getattr(routed, "evidence", ()) or ())
+        if isinstance(getattr(item, "evidence_id", None), str)
+    ) if routed is not None else ()
+    sources = tuple(
+        item for item in (getattr(routed, "source_provenance", ()) or ())
+        if isinstance(getattr(item, "source_id", None), str)
+    ) if routed is not None else ()
+
+    request = SemanticCompositionRequest(
+        sequence_id=sequence_id,
+        tokens=tokens,
+        language="en",
+        concept_hypotheses=concept_hypotheses,
+        syntax_result=dict(syntax),
+        # USG context labels and scopes remain typed records; they are not
+        # converted into invented numeric semantic-feature vectors.
+        context_features={},
+        source_reference=f"blackboard:{sequence_id}",
+        contextual_records=contexts,
+        evidence_records=evidence,
+        source_provenance=sources,
+    )
+    processor = SemanticCompositionProcessor(
+        concepts=tuple(concepts),
+        predicate_frames=tuple(executable_frames),
+        config=SemanticCompositionConfig(simulate_biology=False),
+    )
+    result = processor.process(request).to_dict()
+    result["blackboard_integration"] = {
+        "processor": "ore_semantic_composition.SemanticCompositionProcessor",
+        "usg_snapshot": {
+            "bundle_id": getattr(routed, "bundle_id", None) if routed is not None else None,
+            "bundle_digest": getattr(routed, "bundle_digest", None) if routed is not None else None,
+            "resource_reference": getattr(routed, "resource_reference", None) if routed is not None else None,
+            "source_mutation_performed": False,
+        },
+        "semantic_concept_ids_used": sorted(seen_concept_ids),
+        "unresolved_concepts_preserved_outside_native_inventory": excluded_unresolved,
+        "unmatched_lexical_links_preserved_outside_native_inventory": unmatched_lexical_links,
+        "predicate_frames": frame_sources,
+        "numeric_feature_vectors_available": sum(
+            bool(getattr(item, "semantic_features", {}) or {}) for item in concepts
+        ),
+        "numeric_context_features_supplied": False,
+        "context_records_carried": len(contexts),
+        "evidence_records_carried": len(evidence),
+        "source_provenance_records_carried": len(sources),
+        "source_evidence_is_verified_fact": False,
+    }
+    diagnostics = {
+        "status": "completed",
+        "processor": "ore_semantic_composition.SemanticCompositionProcessor",
+        "schema": result.get("schema"),
+        "operation_count": len(result.get("operation_trace", ())),
+        "concept_inventory_count": len(concepts),
+        "concepts_with_numeric_features": result["blackboard_integration"]["numeric_feature_vectors_available"],
+        "executable_predicate_frame_count": len(executable_frames),
+        "preserved_non_executable_frame_count": len(frame_sources) - len(executable_frames),
+        "concept_hypothesis_token_count": len(concept_hypotheses),
+        "proposition_count": len(result.get("propositions", ())),
+        "usg_grounded": bool(concepts or executable_frames),
+        "biological_simulation_enabled": False,
+    }
+    return result, diagnostics
+
+
 class SemanticSpecialist(_ReferenceSpecialist):
-    """Compose propositions while comparing USG meanings and preserving alternatives."""
+    """Run native ORE semantic composition and retain source-backed USG alternatives."""
 
     module_id = "ore.blackboard.semantic_specialist"
     write_fields = {"semantic_out": "semantic_hypotheses"}
@@ -521,13 +692,14 @@ class SemanticSpecialist(_ReferenceSpecialist):
             identity=ModuleIdentity(
                 module_id=self.module_id,
                 module_version=_BLACKBOARD_PACKAGE_VERSION,
-                module_name="Reference semantic composition specialist",
+                module_name="Native semantic composition and USG evidence specialist",
                 package_path=self.package_path,
             ),
             responsibilities=(
-                "Compose propositions from structure and lexical candidates.",
-                "Compare explicitly linked USG concepts and supporting/contradicting evidence.",
-                "Preserve ambiguous, unresolved and contradictory readings as alternatives.",
+                "Run the nine-stage, 54-operation ORE semantic-composition processor over native syntax.",
+                "Constrain concept retrieval with explicit lexical-to-concept links from the routed USG snapshot.",
+                "Use active concepts and executable predicate frames in native composition.",
+                "Preserve unresolved concepts, incomplete frames, evidence and contradictions as alternatives.",
             ),
             input_ports=(
                 InputPort("workspace_snapshot", BLACKBOARD_SNAPSHOT_CONTRACT, ("1.0.0",),
@@ -542,7 +714,9 @@ class SemanticSpecialist(_ReferenceSpecialist):
             capabilities=("language.semantic_composition",),
             dependencies=(ModuleDependency("ore.blackboard.syntax_specialist", required=True),),
             limitations=(
-                "Reference toy compositor; semantic evidence scores are uncalibrated and are not probabilities.",
+                "USG imports may have no numeric semantic feature vectors; none are inferred from labels, definitions or relations.",
+                "Native composition scores are engineering outputs, not calibrated probabilities or verified truth.",
+                "Incomplete predicate frames and unresolved concepts remain outside executable native composition and are preserved in the USG evidence track.",
                 "USG evidence status is preserved as source evidence, not treated as independently verified fact.",
             ),
         )
@@ -609,6 +783,12 @@ class SemanticSpecialist(_ReferenceSpecialist):
         frame_matches = tuple(
             item for item in frames
             if str(getattr(item, "frame_key", "")).casefold() == str(verb_word or "").casefold()
+        )
+        native_composition, native_composition_diagnostics = _run_native_semantic_composition(
+            structure,
+            lexical,
+            routed,
+            str(getattr(context, "run_id", "blackboard-semantic-run")),
         )
         findings: list[dict[str, Any]] = []
         all_feedback_requests: list[dict[str, Any]] = []
@@ -872,8 +1052,14 @@ class SemanticSpecialist(_ReferenceSpecialist):
                 "evidence": list(evidence_values),
             })
 
+        if native_composition is not None and findings:
+            findings[0]["payload"]["native_semantic_composition"] = native_composition
+            findings[0]["payload"]["native_semantic_composition_owner"] = True
+            for finding in findings[1:]:
+                finding["payload"]["native_semantic_composition_ref"] = native_composition.get("sequence_id")
         competing = len(findings) > 1
         diagnostics = {
+            "native_semantic_composition": native_composition_diagnostics,
             "competing_interpretations": competing,
             "proposition_count": len(findings),
             "proposition_limit": self.MAX_PROPOSITIONS,
@@ -903,8 +1089,13 @@ class SemanticSpecialist(_ReferenceSpecialist):
             diagnostics=diagnostics,
             provenance={
                 "upstream": "syntactic_hypotheses",
+                "native_semantic_composition": (
+                    "ore_semantic_composition.SemanticCompositionProcessor"
+                    if native_composition is not None else native_composition_diagnostics.get("reason")
+                ),
                 "usg_source_mutation_performed": False,
                 "evidence_interpretation": "source support status only; not fact verification",
+                "numeric_semantic_features_inferred": False,
             },
         )
 

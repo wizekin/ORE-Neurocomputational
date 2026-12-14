@@ -1662,6 +1662,8 @@ class MemorySpecialist(_ReferenceSpecialist):
 
 
 class CorrectiveLearningSpecialist(_ReferenceSpecialist):
+    """Run ORE's typed recurrent feedback controller on explicit hypotheses and evidence."""
+
     @staticmethod
     def _enrich_request_from_workspace(
         request: Any,
@@ -1835,8 +1837,6 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
             "force_review": force_review,
             "workspace_signals_are_bayesian_evidence": False,
         }
-
-    """Run ORE's typed recurrent feedback controller on explicit hypotheses and evidence."""
 
     module_id = "ore.blackboard.corrective_learning_specialist"
     write_fields = {"corrective_out": "corrective_learning"}

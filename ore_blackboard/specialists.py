@@ -1171,10 +1171,17 @@ class VerificationSpecialist(_ReferenceSpecialist):
 
 
 def default_specialists() -> tuple[Any, ...]:
-    """Return the reference specialist set for the sentence-understanding workload."""
+    """Return the production blackboard specialists backed by native ORE processors.
+
+    The lexical, semantic, memory and verification demonstrators remain available
+    for controlled comparison. The default syntax stage now delegates to the
+    repository's native nine-stage ORE syntax processor.
+    """
+    from .native_specialists import NativeSyntaxSpecialist
+
     return (
         LexicalSpecialist(),
-        SyntaxSpecialist(),
+        NativeSyntaxSpecialist(),
         SemanticSpecialist(),
         MemorySpecialist(),
         VerificationSpecialist(),

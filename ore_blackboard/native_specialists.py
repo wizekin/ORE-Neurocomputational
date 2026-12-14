@@ -41,7 +41,10 @@ class NativeSyntaxSpecialist(_ReferenceSpecialist):
     write_fields: ClassVar[dict[str, str]] = {"syntax_out": "syntactic_hypotheses"}
     subscription_fields = ("lexical_hypotheses",)
     sensitivity_weights: ClassVar[dict[str, float]] = {"lexical_hypotheses": 1.0}
-    activation_threshold = 0.5
+    # Any genuine lexical update must activate the dependent parser. Relative
+    # collection deltas can be small for long inputs, so a 0.5 threshold can
+    # silently strand the cognitive pathway after lexical processing.
+    activation_threshold = 0.0
 
     def __init__(self, processor: SyntaxProcessor | None = None) -> None:
         self.processor = processor or SyntaxProcessor(config=SyntaxConfig(simulate_biology=False))

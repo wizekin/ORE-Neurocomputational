@@ -176,6 +176,45 @@ def test_blackboard_point24_uses_explicit_point21_evidence_likelihoods():
         ),
         module_inputs={"point21_request": point21_request},
     )
+    baseline_fingerprint = BlackboardTaskRequest(
+        input="The sentence containing an ambiguous word.",
+        goal="disambiguate the meaning",
+        recurrent_feedback_request=request,
+    ).request_fingerprint()
+    changed_point21_request = Point21Request(
+        claim_id="point21-semantic-disambiguation",
+        claim="Which candidate meaning is better supported by the supplied context?",
+        hypotheses=point21_request.hypotheses,
+        sources=point21_request.sources,
+        evidence=(
+            Point21EvidenceItem(
+                evidence_id="point21-context-evidence-001",
+                source_id="independent-context-review",
+                content="The supplied context supports the revised meaning.",
+                feature="semantic_context",
+                likelihoods={"old": 0.20, "revised": 0.80},
+                relevance=0.95,
+                measurement_quality=0.90,
+                direct_observation=True,
+            ),
+        ),
+    )
+    changed_request = RecurrentFeedbackRequest(
+        request_id=request.request_id,
+        correction_request=request.correction_request,
+        input_snapshot=request.input_snapshot,
+        initial_interpretation=request.initial_interpretation,
+        context=request.context,
+        compatibility_dimensions=request.compatibility_dimensions,
+        module_inputs={"point21_request": changed_point21_request},
+    )
+    changed_fingerprint = BlackboardTaskRequest(
+        input="The sentence containing an ambiguous word.",
+        goal="disambiguate the meaning",
+        recurrent_feedback_request=changed_request,
+    ).request_fingerprint()
+    assert baseline_fingerprint != changed_fingerprint
+
     specialist = CorrectiveLearningSpecialist(
         controller=RecurrentFeedbackController(
             register_logger_annotations=False,

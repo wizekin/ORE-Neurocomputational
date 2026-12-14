@@ -44,6 +44,27 @@ def _bounded(name: str, value: float) -> float:
     return numeric
 
 
+def _module_input_snapshot(value: Any) -> Any:
+    """Snapshot typed caller inputs for task fingerprints without serializing live services."""
+    type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        return {"type": type_name, "value": _plain(to_dict())}
+    if is_dataclass(value):
+        return {"type": type_name, "value": _plain(asdict(value))}
+    if isinstance(value, Mapping):
+        return {
+            str(key): _module_input_snapshot(item)
+            for key, item in sorted(value.items(), key=lambda item: str(item[0]))
+        }
+    if isinstance(value, (tuple, list)):
+        return [_module_input_snapshot(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    # Processor instances, stores, locks and open connections are not request evidence.
+    return {"type": type_name, "snapshot_available": False}
+
+
 @dataclass(frozen=True, slots=True)
 class ConflictDimension:
     """Represent one available semantic-compatibility signal; None means not measured."""
@@ -312,6 +333,10 @@ class RecurrentFeedbackRequest:
             "context": _plain(self.context),
             "compatibility_dimensions": [item.to_dict() for item in self.compatibility_dimensions],
             "module_input_names": sorted(self.module_inputs),
+            "module_input_snapshots": {
+                key: _module_input_snapshot(value)
+                for key, value in sorted(self.module_inputs.items())
+            },
             "force_review": self.force_review,
         }
 

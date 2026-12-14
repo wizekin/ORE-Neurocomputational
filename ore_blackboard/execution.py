@@ -169,6 +169,33 @@ def build_memory_artifact(
     )
 
 
+def build_recurrent_feedback_artifact(request: Any, run_id: str) -> ContractArtifact:
+    """Wrap the caller's typed Point 24 request without altering supplied evidence."""
+    from ore_corrective_learning import RecurrentFeedbackRequest
+    from .bridge import (
+        BLACKBOARD_CONTRACT_VERSION,
+        BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT,
+    )
+
+    if not isinstance(request, RecurrentFeedbackRequest):
+        raise TypeError("request must be a RecurrentFeedbackRequest")
+    return ContractArtifact(
+        envelope=_envelope(
+            BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT,
+            BLACKBOARD_CONTRACT_VERSION,
+            run_id,
+            "ore.blackboard.coordinator",
+            {"request_id": request.request_id},
+        ),
+        payload={"request": request},
+        metadata={
+            "caller_supplied": True,
+            "typed_request": "ore_corrective_learning.RecurrentFeedbackRequest",
+            "evidence_likelihoods_unchanged": True,
+        },
+    )
+
+
 def build_rules_artifact(rules: tuple[Mapping[str, Any], ...], run_id: str) -> ContractArtifact:
     """Wrap caller-supplied verification rules as a typed input artifact."""
     from .bridge import BLACKBOARD_CONTRACT_VERSION, BLACKBOARD_VERIFICATION_RULES_CONTRACT

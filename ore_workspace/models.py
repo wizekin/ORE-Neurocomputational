@@ -178,6 +178,7 @@ class WorkspaceState:
     working_memory: dict[str, dict[str, Any]] = field(default_factory=dict)
     retrieved_memories: list[dict[str, Any]] = field(default_factory=list)
     unresolved_questions: list[dict[str, Any]] = field(default_factory=list)
+    corrective_learning: list[dict[str, Any]] = field(default_factory=list)
     module_status: dict[str, str] = field(default_factory=dict)
     artifact_references: list[dict[str, Any]] = field(default_factory=list)
     pending_updates: list[str] = field(default_factory=list)
@@ -325,11 +326,13 @@ WORKSPACE_FIELDS = (
     "working_memory",
     "retrieved_memories",
     "unresolved_questions",
+    "corrective_learning",
     "module_status",
     "artifact_references",
 )
 
 APPEND_ONLY_FIELDS = frozenset({
     "lexical_hypotheses", "syntactic_hypotheses", "semantic_hypotheses",
-    "discourse_context", "retrieved_memories", "unresolved_questions", "artifact_references",
+    "discourse_context", "retrieved_memories", "unresolved_questions",
+    "corrective_learning", "artifact_references",
 })

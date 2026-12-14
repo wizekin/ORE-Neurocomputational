@@ -1662,6 +1662,133 @@ class MemorySpecialist(_ReferenceSpecialist):
         )
 
 
+class CorrectiveLearningSpecialist(_ReferenceSpecialist):
+    """Run ORE's typed recurrent feedback controller on explicit hypotheses and evidence."""
+
+    module_id = "ore.blackboard.corrective_learning_specialist"
+    write_fields = {"corrective_out": "corrective_learning"}
+    subscription_fields = ("semantic_hypotheses",)
+    sensitivity_weights = {"semantic_hypotheses": 0.8}
+    activation_threshold = 0.5
+
+    def __init__(self, controller: Any | None = None) -> None:
+        """Bind a caller-owned controller or create a side-effect-free Point 24 controller."""
+        if controller is None:
+            from ore_corrective_learning import RecurrentFeedbackController
+            controller = RecurrentFeedbackController(
+                register_logger_annotations=False,
+                auto_log=False,
+            )
+        if not callable(getattr(controller, "process", None)):
+            raise TypeError("controller must expose process(RecurrentFeedbackRequest)")
+        self.controller = controller
+
+    def describe(self) -> ModuleManifest:
+        """Declare the typed request input and the separate correction-history output."""
+        from .bridge import BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT
+
+        return ModuleManifest(
+            identity=ModuleIdentity(
+                module_id=self.module_id,
+                module_version=_BLACKBOARD_PACKAGE_VERSION,
+                module_name="Native Point 24 recurrent corrective-learning specialist",
+                package_path=self.package_path,
+            ),
+            responsibilities=(
+                "Run ORE's bounded recurrent feedback controller over a typed caller request.",
+                "Retain initial and revised hypotheses, supplied evidence, conflict history and action trace.",
+                "Publish the correction state separately without rewriting semantic hypotheses.",
+            ),
+            input_ports=(
+                InputPort(
+                    "corrective_request", BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT,
+                    ("1.0.0",), required=True, expected_data_type="builtins.dict",
+                ),
+                InputPort(
+                    "workspace_snapshot", BLACKBOARD_SNAPSHOT_CONTRACT,
+                    ("1.0.0",), required=True, expected_data_type="builtins.dict",
+                ),
+            ),
+            output_ports=(
+                OutputPort(
+                    "corrective_out", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
+                    "builtins.dict", "Append-only Point 24 correction episode and operation trace.",
+                ),
+            ),
+            capabilities=("cognition.corrective_learning",),
+            dependencies=(ModuleDependency("ore.blackboard.semantic_specialist", required=True),),
+            limitations=(
+                "Only caller-supplied typed hypotheses, likelihoods, source reliability and compatibility dimensions are used.",
+                "Semantic confidence, lexical overlap and open feedback requests are never converted into Bayesian evidence.",
+                "Posterior concentration is not truth; independent verification requires an explicit verified target.",
+                "The controller does not update model parameters or automatically promote workspace knowledge.",
+                "Default biological simulation and SQLite auto-logging are disabled.",
+            ),
+        )
+
+    def execute(self, inputs: Mapping[str, Any], context: Any) -> ModuleResult:
+        """Run the typed request and publish the complete bounded Point 24 result."""
+        from ore_corrective_learning import RecurrentFeedbackRequest
+
+        artifact = inputs.get("corrective_request")
+        request = artifact.payload.get("request") if artifact is not None else None
+        if not isinstance(request, RecurrentFeedbackRequest):
+            return ModuleResult(
+                module_id=self.module_id,
+                module_version=_BLACKBOARD_PACKAGE_VERSION,
+                status=ModuleStatus.ABSTAINED,
+                diagnostics={"reason": "typed_recurrent_feedback_request_not_supplied"},
+            )
+
+        result = self.controller.process(request)
+        payload = result.to_dict()
+        payload.update({
+            "knowledge_promoted": False,
+            "model_updated": False,
+            "semantic_hypotheses_rewritten": False,
+            "posterior_probability_is_calibrated_truth": False,
+            "result_status": result.status,
+        })
+        finding = {
+            "field": "corrective_learning",
+            "finding_type": "recurrent_corrective_learning_episode",
+            "payload": payload,
+            "source": "ore_corrective_learning.RecurrentFeedbackController",
+            "rules_applied": (
+                "typed_caller_hypotheses_and_likelihoods_only",
+                "point24_evidence_independence_checks",
+                "bounded_recurrent_feedback_actions",
+                "preserve_initial_interpretation",
+                "no_automatic_knowledge_or_model_promotion",
+            ),
+            "dependencies": (),
+        }
+        diagnostics = {
+            "processor": "ore_corrective_learning.RecurrentFeedbackController",
+            "request_id": result.request_id,
+            "status": result.status,
+            "operation_count": len(result.operation_trace),
+            "model_updated": False,
+            "knowledge_promoted": False,
+            "unresolved_question_count": len(result.episode.unresolved_questions),
+            "selected_hypothesis_id": result.episode.current_interpretation.get("interpretation_id"),
+        }
+        return ModuleResult(
+            module_id=self.module_id,
+            module_version=_BLACKBOARD_PACKAGE_VERSION,
+            status=ModuleStatus.SUCCESS,
+            artifacts=(self._batch(
+                [finding], context.run_id, self.module_id, diagnostics,
+            ),),
+            diagnostics=diagnostics,
+            provenance={
+                "source": "caller_typed_recurrent_feedback_request",
+                "model_updated": False,
+                "semantic_hypotheses_rewritten": False,
+            },
+        )
+
+
 class VerificationSpecialist(_ReferenceSpecialist):
     """Register verification outcomes and unresolved questions (Step 21 demo)."""
 
@@ -1820,12 +1947,14 @@ class VerificationSpecialist(_ReferenceSpecialist):
         )
 
 
-def default_specialists(*, memory_store: Any | None = None) -> tuple[Any, ...]:
+def default_specialists(
+    *, memory_store: Any | None = None, corrective_controller: Any | None = None,
+) -> tuple[Any, ...]:
     """Return the production blackboard specialists backed by native ORE processors.
 
     The lexical and verification specialists remain reference implementations;
     syntax and semantic composition use native ORE processors. An optional
-    caller-owned Point 7 store enables persistent memory retrieval and encoding.
+    caller-owned Point 7 store and Point 24 controller may be injected.
     """
     from .native_specialists import NativeSyntaxSpecialist
 
@@ -1834,6 +1963,7 @@ def default_specialists(*, memory_store: Any | None = None) -> tuple[Any, ...]:
         NativeSyntaxSpecialist(),
         SemanticSpecialist(),
         MemorySpecialist(memory_store=memory_store),
+        CorrectiveLearningSpecialist(controller=corrective_controller),
         VerificationSpecialist(),
     )
 

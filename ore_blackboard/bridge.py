@@ -27,6 +27,7 @@ BLACKBOARD_SNAPSHOT_CONTRACT = "ORE.BLACKBOARD.WORKSPACE_SNAPSHOT"
 BLACKBOARD_FINDING_BATCH_CONTRACT = "ORE.BLACKBOARD.FINDING_BATCH"
 BLACKBOARD_MEMORY_STORE_CONTRACT = "ORE.BLACKBOARD.MEMORY_STORE"
 BLACKBOARD_VERIFICATION_RULES_CONTRACT = "ORE.BLACKBOARD.VERIFICATION_RULES"
+BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT = "ORE.BLACKBOARD.RECURRENT_FEEDBACK_REQUEST"
 BLACKBOARD_USG_MODULE_KNOWLEDGE_CONTRACT = "ORE.BLACKBOARD.USG_MODULE_KNOWLEDGE"
 BLACKBOARD_CONTRACT_VERSION = "1.0.0"
 
@@ -109,6 +110,14 @@ def _validate_verification_rules_payload(payload: Any) -> bool | None:
     return isinstance(payload.get("rules"), list)
 
 
+def _validate_corrective_request_payload(payload: Any) -> bool | None:
+    """Require the native typed Point 24 recurrent-feedback request."""
+    if not isinstance(payload, Mapping):
+        return False
+    from ore_corrective_learning import RecurrentFeedbackRequest
+    return isinstance(payload.get("request"), RecurrentFeedbackRequest)
+
+
 def register_blackboard_contracts(catalog: ContractCatalog) -> tuple[Any, ...]:
     """Register the blackboard's typed contracts idempotently (Step 16 contract checks)."""
     definitions: list[Any] = []
@@ -126,6 +135,8 @@ def register_blackboard_contracts(catalog: ContractCatalog) -> tuple[Any, ...]:
          ("episodes",)),
         (BLACKBOARD_VERIFICATION_RULES_CONTRACT, _validate_verification_rules_payload,
          ("rules",)),
+        (BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT, _validate_corrective_request_payload,
+         ("request",)),
     )
     for contract_id, validator, required_fields in specs:
         if (contract_id, BLACKBOARD_CONTRACT_VERSION) in existing:

@@ -68,7 +68,9 @@ LAYER_FIELDS: Mapping[BlackboardLayer, frozenset[str]] = {
     }),
     BlackboardLayer.MEMORY: frozenset({"retrieved_memories", "working_memory"}),
     BlackboardLayer.PLANNING: frozenset({"current_goal"}),
-    BlackboardLayer.VERIFICATION: frozenset({"unresolved_questions", "module_status"}),
+    BlackboardLayer.VERIFICATION: frozenset({
+        "unresolved_questions", "corrective_learning", "module_status",
+    }),
 }
 
 
@@ -304,6 +306,7 @@ class BlackboardTaskRequest:
     usg_expected_digest: str | None = None
     memory_store: tuple[Mapping[str, Any], ...] | None = None
     memory_encoding_request: Mapping[str, Any] | None = None
+    recurrent_feedback_request: Any | None = None
     verification_rules: tuple[Mapping[str, Any], ...] | None = None
     retrieved_memories: tuple[Mapping[str, Any], ...] | None = None
     caller_evidence: tuple[Mapping[str, Any], ...] = ()
@@ -351,6 +354,17 @@ class BlackboardTaskRequest:
             object.__setattr__(self, "memory_encoding_request", {
                 "requested": requested, "payload": dict(payload),
             })
+        if self.recurrent_feedback_request is not None:
+            from ore_corrective_learning import RecurrentFeedbackRequest
+
+            if not isinstance(self.recurrent_feedback_request, RecurrentFeedbackRequest):
+                raise TypeError(
+                    "recurrent_feedback_request must be a typed RecurrentFeedbackRequest"
+                )
+            required = tuple(dict.fromkeys((*required, "cognition.corrective_learning")))
+            optional = tuple(
+                item for item in optional if item != "cognition.corrective_learning"
+            )
         object.__setattr__(self, "required_capabilities", required)
         object.__setattr__(self, "optional_capabilities", optional)
         object.__setattr__(self, "execution_mode", mode)
@@ -382,6 +396,10 @@ class BlackboardTaskRequest:
             ),
             "memory_encoding_request": (
                 dict(self.memory_encoding_request) if self.memory_encoding_request is not None else None
+            ),
+            "recurrent_feedback_request": (
+                self.recurrent_feedback_request.to_dict()
+                if self.recurrent_feedback_request is not None else None
             ),
             "verification_rules": (
                 [dict(item) for item in self.verification_rules] if self.verification_rules else None

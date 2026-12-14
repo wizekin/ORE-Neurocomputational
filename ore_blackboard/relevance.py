@@ -17,7 +17,7 @@ from ore_workspace.models import WORKSPACE_FIELDS
 
 _COLLECTION_FIELDS = (
     "lexical_hypotheses", "syntactic_hypotheses", "semantic_hypotheses",
-    "retrieved_memories", "unresolved_questions", "artifact_references",
+    "retrieved_memories", "unresolved_questions", "corrective_learning", "artifact_references",
 )
 _KEYED_COLLECTION_FIELDS = ("discourse_context",)
 _BOOLEAN_FIELDS = ("current_input", "current_goal")

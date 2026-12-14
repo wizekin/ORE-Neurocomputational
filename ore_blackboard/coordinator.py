@@ -45,6 +45,7 @@ from .contracts import (
     build_input_root,
 )
 from .execution import (
+    build_recurrent_feedback_artifact,
     ComputationRegistry,
     SpecialistInvocation,
     build_input_root_artifact,
@@ -108,6 +109,7 @@ class BlackboardCoordinator:
         repository_root: str | Path | None = None,
         logger_database_path: str | Path | None = None,
         memory_store: Any | None = None,
+        corrective_controller: Any | None = None,
     ) -> None:
         """Bind the shared catalog, registry, specialists, and coordination policy."""
         self.policy = policy or BlackboardPolicy()
@@ -116,7 +118,9 @@ class BlackboardCoordinator:
         register_usg_contracts(self.catalog)
         self.registry = ModuleRegistry(self.catalog)
         self.specialists = tuple(
-            specialists if specialists is not None else default_specialists(memory_store=memory_store)
+            specialists if specialists is not None else default_specialists(
+                memory_store=memory_store, corrective_controller=corrective_controller,
+            )
         )
         self.repository_root = (
             Path(repository_root).resolve()
@@ -586,6 +590,10 @@ class BlackboardCoordinator:
             planning_artifacts["memory_store"] = build_memory_artifact(
                 tuple(request.memory_store or ()), run_id,
                 encoding_request=request.memory_encoding_request,
+            )
+        if request.recurrent_feedback_request is not None:
+            planning_artifacts["corrective_request"] = build_recurrent_feedback_artifact(
+                request.recurrent_feedback_request, run_id,
             )
         if request.verification_rules:
             planning_artifacts["verification_rules"] = build_rules_artifact(

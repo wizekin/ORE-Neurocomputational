@@ -363,7 +363,8 @@ def test_point24_uses_injected_point7_memory_for_context_gaps_without_promoting_
                 "state": {
                     "semantic_hypotheses": [{
                         "finding_id": "bank-semantic-gap",
-                        "evidence_assertion_status": "UNRESOLVED",
+                        "evidence_conflict": True,
+                        "evidence_assertion_status": "CONFLICTED",
                         "usg_feedback_requests": [{
                             "target_module": "ore.blackboard.lexical_specialist",
                             "feedback_kind": "MISSING_DISAMBIGUATING_CONTEXT",
@@ -388,6 +389,10 @@ def test_point24_uses_injected_point7_memory_for_context_gaps_without_promoting_
     payload = result.artifacts[0].payload["findings"][0]["payload"]
     assert payload["blackboard_workspace_signals"]["point7_store_available"] is True
     assert payload["blackboard_workspace_signals"]["point7_memory_query_generated"] is True
+    assert payload["blackboard_workspace_signals"]["measured_conflict_signal_count"] == 1
+    initial_conflict = payload["episode"]["conflict_history"][0]
+    assert initial_conflict["conflict_type"] == "semantic_evidence_conflict"
+    assert initial_conflict["missing_information"]
     retrieval = next(
         item for item in payload["diagnostics"]["module_invocations"]
         if item["module_id"] == "memory_retrieval"

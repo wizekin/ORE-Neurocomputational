@@ -1360,9 +1360,17 @@ class MemorySpecialist(_ReferenceSpecialist):
             inputs["memory_store"].payload.get("episodes", ())
             if "memory_store" in inputs else ()
         )
+        encoding_request = (
+            inputs["memory_store"].payload.get("encoding_request", {})
+            if "memory_store" in inputs else {}
+        )
+        encoding_requested = (
+            isinstance(encoding_request, Mapping)
+            and encoding_request.get("requested") is True
+        )
         memory_store = (
             _BlackboardMemoryStoreView(persistent_store, supplied)
-            if persistent_store is not None or supplied else None
+            if persistent_store is not None or supplied or encoding_requested else None
         )
         if memory_store is None:
             return ModuleResult(
@@ -1408,10 +1416,6 @@ class MemorySpecialist(_ReferenceSpecialist):
             "write_performed": False,
             "reason": "encoding_not_requested",
         }
-        encoding_request = (
-            inputs["memory_store"].payload.get("encoding_request", {})
-            if "memory_store" in inputs else {}
-        )
         if isinstance(encoding_request, Mapping) and encoding_request.get("requested") is True:
             caller_payload = encoding_request.get("payload", {})
             safe_payload = dict(caller_payload) if isinstance(caller_payload, Mapping) else {}
@@ -1448,6 +1452,7 @@ class MemorySpecialist(_ReferenceSpecialist):
                     event_core.setdefault("text", text)
                     event_core["ore_semantic_interpretations"] = interpretation_records
                     episode_payload["event_core"] = event_core
+                    episode_payload["sequence_id"] = task_id
                     episode_payload.setdefault("context", {"goal": goal})
                     episode_payload["encoding_method"] = "point7_provenance_gated_episodic_storage"
                     memory_id = persistent_store.add_episode(task_id, episode_payload)

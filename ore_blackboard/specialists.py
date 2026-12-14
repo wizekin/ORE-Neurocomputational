@@ -572,28 +572,87 @@ def _run_native_semantic_composition(
                 "concept_ids_not_in_active_inventory": list(missing_ids),
             })
 
+    from ore_semantic_composition import PredicateFrame
+
     frame_records = tuple(getattr(routed, "predicate_frames", ()) or ()) if routed is not None else ()
+    executable_records = [
+        record for record in frame_records
+        if bool(getattr(record, "active", False))
+        and str(getattr(record, "status", "PRESERVED_ONLY")) == "EXECUTABLE"
+        and getattr(record, "ore_frame", None) is not None
+    ]
+    executable_counts: dict[str, int] = {}
+    for record in executable_records:
+        key = str(getattr(record, "frame_key", "")).casefold()
+        executable_counts[key] = executable_counts.get(key, 0) + 1
+
     executable_frames: list[Any] = []
     frame_sources: list[dict[str, Any]] = []
     for record in frame_records:
         native_frame = getattr(record, "ore_frame", None)
         active = bool(getattr(record, "active", False))
         status = str(getattr(record, "status", "PRESERVED_ONLY"))
-        used = active and status == "EXECUTABLE" and native_frame is not None
+        frame_key = str(getattr(record, "frame_key", ""))
+        key = frame_key.casefold()
+        source_reference = str(
+            getattr(native_frame, "source_reference", "")
+            if native_frame is not None
+            else getattr(record, "source_reference", "")
+        )
+        matching_indexes = [
+            index for index, token in enumerate(tokens)
+            if token.casefold() == key
+        ]
+        linked_predicate_concepts = tuple(sorted({
+            concept_id
+            for index in matching_indexes
+            for concept_id in concept_hypotheses.get(index, ())
+        }))
+        passed = False
+        binding = "not_executable"
+        reason = None
+        if active and status == "EXECUTABLE" and native_frame is not None:
+            if executable_counts.get(key, 0) > 1:
+                reason = "multiple_executable_source_frames_share_predicate_key"
+                binding = "ambiguous_source_frame_versions_preserved"
+            elif linked_predicate_concepts:
+                # The source frame is keyed to this exact surface form. Bind a
+                # copy to each explicit lexical-link candidate so the native
+                # processor can retrieve it by concept ID without guessing a lemma.
+                for concept_id in linked_predicate_concepts:
+                    executable_frames.append(PredicateFrame(
+                        predicate=native_frame.predicate,
+                        roles=tuple(native_frame.roles),
+                        required_roles=tuple(native_frame.required_roles),
+                        selectional_preferences=dict(native_frame.selectional_preferences),
+                        predicate_concept_id=concept_id,
+                        source_reference=native_frame.source_reference,
+                    ))
+                passed = True
+                binding = "explicit_lexical_concept_links"
+            else:
+                executable_frames.append(native_frame)
+                passed = True
+                binding = "native_predicate_label_match"
+        elif status == "INCOMPLETE":
+            reason = "source_frame_is_incomplete"
+        elif status == "UNRESOLVED":
+            reason = "source_frame_is_unresolved"
+        elif not active:
+            reason = "source_frame_is_not_active"
+        elif native_frame is None:
+            reason = "source_frame_has_no_compilable_native_representation"
         frame_sources.append({
             "frame_id": str(getattr(record, "frame_id", "")),
-            "frame_key": str(getattr(record, "frame_key", "")),
+            "frame_key": frame_key,
             "status": status,
             "active": active,
-            "used_by_native_compositor": used,
-            "source_reference": str(
-                getattr(native_frame, "source_reference", "")
-                if native_frame is not None
-                else getattr(record, "source_reference", "")
-            ),
+            "passed_to_native_compositor": passed,
+            "binding": binding,
+            "bound_concept_ids": list(linked_predicate_concepts) if passed else [],
+            "reason_not_passed": reason,
+            "source_reference": source_reference,
         })
-        if used:
-            executable_frames.append(native_frame)
 
     contexts = tuple(
         item for item in (getattr(routed, "contexts", ()) or ())

@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 from ore_blackboard.contracts import BlackboardLayer, BlackboardTaskRequest, layer_for_field
+from ore_blackboard.coordinator import BlackboardCoordinator
 from ore_blackboard.specialists import CorrectiveLearningSpecialist
 from ore_confirmation_bias import EvidenceItem as Point21EvidenceItem
 from ore_confirmation_bias import EvidenceSource as Point21EvidenceSource
@@ -247,3 +248,33 @@ def test_blackboard_point24_uses_explicit_point21_evidence_likelihoods():
     assert payload["semantic_hypotheses_rewritten"] is False
     assert payload["result_status"] == "UNCERTAIN"
     assert payload["episode"]["correction_record"]["verification_status"] == "not_independently_verified"
+
+
+def test_blackboard_coordinator_returns_point24_correction_episodes_to_caller():
+    """Expose the persisted Point 24 episode through BlackboardTaskResult and its public dictionary."""
+    request = BlackboardTaskRequest(
+        input="A boy opened a door.",
+        goal="understand the sentence",
+        recurrent_feedback_request=make_recurrent_request(),
+    )
+    result = BlackboardCoordinator().run(request)
+
+    module_id = "ore.blackboard.corrective_learning_specialist"
+    assert module_id in result.module_results
+    assert result.corrective_learning
+    episode = result.corrective_learning[0]
+    assert episode["result_status"] in {
+        "NO_CORRECTION_NEEDED",
+        "UNCERTAIN",
+        "MAXIMUM_ITERATIONS_REACHED",
+        "SUPPORTED_CORRECTION",
+        "INDEPENDENTLY_VERIFIED",
+    }
+    assert episode["model_updated"] is False
+    assert episode["knowledge_promoted"] is False
+    assert episode["semantic_hypotheses_rewritten"] is False
+
+    serialized = result.to_dict()
+    assert serialized["corrective_learning"][0]["request_id"] == "blackboard-feedback-001"
+    assert serialized["corrective_learning"][0]["operation_trace"][0]["operation_id"] == "RF-001"
+    assert serialized["corrective_learning"][0]["operation_trace"][-1]["operation_id"] == "RF-014"

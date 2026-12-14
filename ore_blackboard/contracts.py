@@ -540,6 +540,7 @@ class BlackboardTaskResult:
     trace: tuple[Mapping[str, Any], ...]
     operation_coverage: tuple[str, ...]
     idempotent_replay: bool = False
+    corrective_learning: tuple[Mapping[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a detached JSON-compatible summary without large cognitive payloads."""
@@ -595,6 +596,7 @@ class BlackboardTaskResult:
             },
             "trace": [dict(item) for item in self.trace],
             "operation_coverage": list(self.operation_coverage),
+            "corrective_learning": [dict(item) for item in self.corrective_learning],
             "idempotent_replay": self.idempotent_replay,
         }
 

@@ -1349,6 +1349,10 @@ class BlackboardCoordinator:
             imported_knowledge_references=tuple(imported_references),
             supported_hypotheses=tuple(supported),
             unresolved_alternatives=tuple(alternatives),
+            corrective_learning=tuple(
+                dict(item) for item in state.get("corrective_learning", ())
+                if isinstance(item, Mapping)
+            ),
             verified_conclusions=tuple(verified),
             recommended_next_actions=tuple(next_actions),
             workspace_revision=workspace.revision,

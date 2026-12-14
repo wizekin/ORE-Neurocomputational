@@ -1,8 +1,17 @@
 name: ORE Orchestrator Tests
 
 on:
+  push:
+    paths:
+      - "ore_blackboard/**"
+      - "ore_syntax/**"
+      - "tests/test_blackboard_native_syntax.py"
+      - ".github/workflows/ore-orchestrator.yml"
   pull_request:
     paths:
+      - "ore_blackboard/**"
+      - "ore_syntax/**"
+      - "tests/test_blackboard_native_syntax.py"
       - "ore_orchestrator/**"
       - "tests/test_master_orchestrator.py"
       - "experiment_workbench/adapter.py"
@@ -35,10 +44,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
-      - name: Check orchestrator code
-        run: python -m ruff check ore_orchestrator tests/test_master_orchestrator.py
-      - name: Run orchestrator integration tests
-        run: python -m pytest -q tests/test_master_orchestrator.py
+      - name: Check orchestrator and native blackboard integration
+        run: python -m ruff check ore_orchestrator ore_blackboard/native_specialists.py ore_blackboard/specialists.py tests/test_master_orchestrator.py tests/test_blackboard_native_syntax.py
+      - name: Run orchestrator and native blackboard integration tests
+        run: python -m pytest -q tests/test_master_orchestrator.py tests/test_blackboard_native_syntax.py
 
   workbench-randomized-tests:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false

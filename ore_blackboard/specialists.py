@@ -1664,8 +1664,8 @@ class MemorySpecialist(_ReferenceSpecialist):
 class CorrectiveLearningSpecialist(_ReferenceSpecialist):
     """Run ORE's typed recurrent feedback controller on explicit hypotheses and evidence."""
 
-    @staticmethod
     def _enrich_request_from_workspace(
+        self,
         request: Any,
         snapshot: Mapping[str, Any],
     ) -> tuple[Any, dict[str, Any]]:

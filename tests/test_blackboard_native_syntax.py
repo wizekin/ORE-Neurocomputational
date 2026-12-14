@@ -110,6 +110,12 @@ def test_semantic_specialist_runs_native_composition_with_usg_concepts_and_execu
         source_id="usg-source-1",
         evidence_type="source_assertion",
         support_status="SUPPORTS",
+        source_rights_status="KNOWN_PERMITTED",
+        source_redistribution="ALLOWED",
+        source_license_id="test-license",
+        usable_for_local_reasoning=True,
+        verified_fact=False,
+        interpretation="TEST_EVIDENCE_SUMMARY_NOT_VERIFIED_FACT",
     )
     routed = SimpleNamespace(
         module_id="ore.blackboard.semantic_specialist",

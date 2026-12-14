@@ -1503,9 +1503,8 @@ class MemorySpecialist(_ReferenceSpecialist):
                 safe_payload.get("unresolved", False)
                 or self._has_unresolved_interpretation(semantics, unresolved_questions)
             )
-            policy = MemoryEncodingPolicy(self.memory_config)
             encoding_report = {
-                **policy.evaluate(requested=True, payload=safe_payload),
+                **MemoryEncodingPolicy().evaluate(requested=True, payload=safe_payload),
                 "requested": True,
                 "store_available": persistent_store is not None,
             }

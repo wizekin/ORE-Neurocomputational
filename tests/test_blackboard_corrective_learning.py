@@ -5,12 +5,19 @@ from ore_blackboard.contracts import BlackboardLayer, BlackboardTaskRequest, lay
 from ore_blackboard.specialists import CorrectiveLearningSpecialist
 from ore_contracts.module_protocol import ModuleStatus
 from ore_corrective_learning import (
+    ConflictDimension,
     CorrectionRequest,
     KnowledgeHypothesis,
     RecurrentFeedbackController,
     RecurrentFeedbackRequest,
 )
 from ore_workspace.models import WorkspaceState
+from ore_confirmation_bias import (
+    EvidenceItem as Point21EvidenceItem,
+    EvidenceSource as Point21EvidenceSource,
+    Hypothesis as Point21Hypothesis,
+    Point21Request,
+)
 
 
 def make_recurrent_request() -> RecurrentFeedbackRequest:
@@ -94,3 +101,112 @@ def test_corrective_history_has_a_separate_append_only_workspace_layer():
 
     assert "corrective_learning" in workspace.to_dict()
     assert layer_for_field("corrective_learning") == BlackboardLayer.VERIFICATION
+
+
+def test_blackboard_point24_uses_explicit_point21_evidence_likelihoods():
+    """A typed Point 21 observation flows through the existing adapter into Point 24, without promotion."""
+    point21_request = Point21Request(
+        claim_id="point21-semantic-disambiguation",
+        claim="Which candidate meaning is better supported by the supplied context?",
+        hypotheses=(
+            Point21Hypothesis("old", "The familiar meaning.", 0.5),
+            Point21Hypothesis("revised", "The contextually supported meaning.", 0.5),
+        ),
+        sources=(
+            Point21EvidenceSource(
+                source_id="independent-context-review",
+                source_type="expert",
+                reliability=0.95,
+                diagnostic_value=0.90,
+                independence_group="reviewer-group-1",
+            ),
+        ),
+        evidence=(
+            Point21EvidenceItem(
+                evidence_id="point21-context-evidence-001",
+                source_id="independent-context-review",
+                content="The supplied context supports the revised meaning.",
+                feature="semantic_context",
+                likelihoods={"old": 0.10, "revised": 0.90},
+                relevance=0.95,
+                measurement_quality=0.90,
+                direct_observation=True,
+            ),
+        ),
+    )
+    correction = CorrectionRequest(
+        request_id="point24-context-correction",
+        hypotheses=(
+            KnowledgeHypothesis(
+                hypothesis_id="old",
+                statement="The familiar meaning.",
+                prior=0.5,
+                predictions={"reading-a": 0.8, "reading-b": 0.2},
+                source="inferred",
+            ),
+            KnowledgeHypothesis(
+                hypothesis_id="revised",
+                statement="The contextually supported meaning.",
+                prior=0.5,
+                predictions={"reading-a": 0.2, "reading-b": 0.8},
+                source="inferred",
+            ),
+        ),
+        current_hypothesis_id="old",
+        context="A supplied sentence and a separately supplied contextual review.",
+    )
+    request = RecurrentFeedbackRequest(
+        request_id="blackboard-point21-to-point24",
+        correction_request=correction,
+        input_snapshot={"text": "The sentence containing an ambiguous word."},
+        initial_interpretation={
+            "interpretation_id": "old",
+            "hypothesis_id": "old",
+            "statement": "The familiar meaning.",
+        },
+        context={"domain": "language"},
+        compatibility_dimensions=(
+            ConflictDimension(
+                dimension="semantic_selection",
+                compatibility_score=0.0,
+                source="explicit_integration_test_signal",
+                affected_modules=("semantic_processor",),
+                missing_information=("independent contextual evidence",),
+            ),
+        ),
+        module_inputs={"point21_request": point21_request},
+    )
+    specialist = CorrectiveLearningSpecialist(
+        controller=RecurrentFeedbackController(
+            register_logger_annotations=False,
+            auto_log=False,
+        ),
+    )
+
+    result = specialist.execute(
+        {
+            "corrective_request": SimpleNamespace(payload={"request": request}),
+            "workspace_snapshot": SimpleNamespace(payload={
+                "state": {"semantic_hypotheses": []},
+                "revision": 1,
+            }),
+        },
+        SimpleNamespace(run_id="blackboard-point21-to-point24"),
+    )
+
+    assert result.status is ModuleStatus.SUCCESS
+    payload = result.artifacts[0].payload["findings"][0]["payload"]
+    corrective = payload["latest_corrective_result"]
+    assert corrective["evidence_assessment"]["items"][0]["evidence_id"] == "point21-context-evidence-001"
+    assert corrective["evidence_assessment"]["items"][0]["source_type"] == "expert"
+    assert corrective["posterior_probabilities"]["revised"] > corrective["posterior_probabilities"]["old"]
+    assert payload["diagnostics"]["evidence_count"] == 1
+    assert any(
+        item["module_id"] == "confirmation_bias" and item["status"] == "completed"
+        for item in payload["diagnostics"]["module_invocations"]
+    )
+    assert payload["model_updated"] is False
+    assert payload["knowledge_promoted"] is False
+    assert payload["semantic_hypotheses_rewritten"] is False
+    assert payload["result_status"] == "UNCERTAIN"
+    assert payload["episode"]["correction_record"]["verification_status"] == "not_independently_verified"

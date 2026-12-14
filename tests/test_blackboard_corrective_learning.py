@@ -3,6 +3,10 @@ from types import SimpleNamespace
 
 from ore_blackboard.contracts import BlackboardLayer, BlackboardTaskRequest, layer_for_field
 from ore_blackboard.specialists import CorrectiveLearningSpecialist
+from ore_confirmation_bias import EvidenceItem as Point21EvidenceItem
+from ore_confirmation_bias import EvidenceSource as Point21EvidenceSource
+from ore_confirmation_bias import Hypothesis as Point21Hypothesis
+from ore_confirmation_bias import Point21Request
 from ore_contracts.module_protocol import ModuleStatus
 from ore_corrective_learning import (
     ConflictDimension,
@@ -12,12 +16,6 @@ from ore_corrective_learning import (
     RecurrentFeedbackRequest,
 )
 from ore_workspace.models import WorkspaceState
-from ore_confirmation_bias import (
-    EvidenceItem as Point21EvidenceItem,
-    EvidenceSource as Point21EvidenceSource,
-    Hypothesis as Point21Hypothesis,
-    Point21Request,
-)
 
 
 def make_recurrent_request() -> RecurrentFeedbackRequest:

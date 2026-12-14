@@ -3,9 +3,9 @@ from types import SimpleNamespace
 
 from ore_blackboard.native_specialists import NativeSyntaxSpecialist
 from ore_blackboard.specialists import SemanticSpecialist
+from ore_contracts.module_protocol import ModuleStatus
 from ore_semantic.contracts import SemanticConcept
 from ore_semantic_composition import PredicateFrame
-from ore_contracts.module_protocol import ModuleStatus
 
 
 def test_native_syntax_specialist_runs_ore_parser_and_publishes_trace():

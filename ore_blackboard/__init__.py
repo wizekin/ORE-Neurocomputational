@@ -9,6 +9,7 @@ for the 32-step mapping and acceptance-criteria coverage.
 from .bridge import (
     ArtifactFindingBridge,
     BLACKBOARD_CONTRACT_VERSION,
+    BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT,
     BLACKBOARD_FINDING_BATCH_CONTRACT,
     BLACKBOARD_INPUT_CONTRACT,
     BLACKBOARD_MEMORY_STORE_CONTRACT,
@@ -100,6 +101,7 @@ from .resources import (
 )
 from .specialists import (
     FALLBACK_LEXICON,
+    CorrectiveLearningSpecialist,
     LexicalSpecialist,
     MemorySpecialist,
     SemanticSpecialist as SemanticSpecialist,
@@ -124,6 +126,7 @@ __all__ = [
     "AblationSwitches",
     "ArtifactFindingBridge",
     "BLACKBOARD_CONTRACT_VERSION",
+    "BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT",
     "BLACKBOARD_FINDING_BATCH_CONTRACT",
     "BLACKBOARD_INPUT_CONTRACT",
     "BLACKBOARD_MEMORY_STORE_CONTRACT",
@@ -146,6 +149,7 @@ __all__ = [
     "USGKnowledgeFeedback",
     "USGModuleKnowledge",
     "COGNITIVE_CONTROL_PRODUCER",
+    "CorrectiveLearningSpecialist",
     "ComparisonCoefficients",
     "ComparisonScore",
     "CycleBudgets",

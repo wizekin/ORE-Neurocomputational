@@ -9,6 +9,7 @@ on:
       - "tests/test_blackboard_corrective_learning.py"
       - "tests/test_blackboard_reasoning_integration.py"
       - "tests/test_blackboard_memory_cognition.py"
+      - "tests/test_blackboard_predictive_feedback.py"
       - "tests/test_memory_workspace_integration.py"
       - ".github/workflows/ore-orchestrator.yml"
   pull_request:
@@ -53,9 +54,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Check native blackboard and memory integration
-        run: python -m ruff check --ignore RUF012 ore_blackboard/native_specialists.py ore_blackboard/specialists.py tests/test_blackboard_native_syntax.py tests/test_blackboard_corrective_learning.py tests/test_blackboard_reasoning_integration.py tests/test_blackboard_memory_cognition.py
+        run: python -m ruff check --ignore RUF012 ore_blackboard/native_specialists.py ore_blackboard/specialists.py ore_blackboard/predictive_feedback.py tests/test_blackboard_native_syntax.py tests/test_blackboard_corrective_learning.py tests/test_blackboard_reasoning_integration.py tests/test_blackboard_memory_cognition.py tests/test_blackboard_predictive_feedback.py
       - name: Run orchestrator, reasoning, and memory integration tests
-        run: python -m pytest -q tests/test_master_orchestrator.py tests/test_blackboard_native_syntax.py tests/test_blackboard_corrective_learning.py tests/test_blackboard_reasoning_integration.py tests/test_blackboard_memory_cognition.py tests/test_memory_workspace_integration.py
+        run: python -m pytest -q tests/test_master_orchestrator.py tests/test_blackboard_native_syntax.py tests/test_blackboard_corrective_learning.py tests/test_blackboard_reasoning_integration.py tests/test_blackboard_memory_cognition.py tests/test_blackboard_predictive_feedback.py tests/test_memory_workspace_integration.py
 
   workbench-randomized-tests:
     if: github.event_name == 'pull_request' && github.event.pull_request.draft == false

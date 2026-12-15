@@ -13,6 +13,7 @@ from .bridge import (
     BLACKBOARD_FINDING_BATCH_CONTRACT,
     BLACKBOARD_INPUT_CONTRACT,
     BLACKBOARD_MEMORY_STORE_CONTRACT,
+    BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT,
     BLACKBOARD_SNAPSHOT_CONTRACT,
     BLACKBOARD_USG_MODULE_KNOWLEDGE_CONTRACT,
     BLACKBOARD_VERIFICATION_RULES_CONTRACT,
@@ -48,6 +49,7 @@ from .contracts import (
     one_hot_layer,
 )
 from .coordinator import BlackboardCoordinator
+from .native_specialists import NativeSyntaxSpecialist, NeuroSymbolicSpecialist
 from .evaluation import (
     ABLATION_MECHANISMS,
     AblationReport,
@@ -130,6 +132,7 @@ __all__ = [
     "BLACKBOARD_FINDING_BATCH_CONTRACT",
     "BLACKBOARD_INPUT_CONTRACT",
     "BLACKBOARD_MEMORY_STORE_CONTRACT",
+    "BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT",
     "BLACKBOARD_OPERATIONS",
     "BLACKBOARD_OPERATION_IDS",
     "BLACKBOARD_PACKAGE_VERSION",
@@ -164,6 +167,8 @@ __all__ = [
     "LifecycleState",
     "MeasurementTransaction",
     "MemorySpecialist",
+    "NativeSyntaxSpecialist",
+    "NeuroSymbolicSpecialist",
     "ModuleRegistrationReport",
     "OperationSpec",
     "PolicyProposal",

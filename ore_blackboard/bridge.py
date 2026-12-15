@@ -29,6 +29,7 @@ BLACKBOARD_MEMORY_STORE_CONTRACT = "ORE.BLACKBOARD.MEMORY_STORE"
 BLACKBOARD_VERIFICATION_RULES_CONTRACT = "ORE.BLACKBOARD.VERIFICATION_RULES"
 BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT = "ORE.BLACKBOARD.RECURRENT_FEEDBACK_REQUEST"
 BLACKBOARD_USG_MODULE_KNOWLEDGE_CONTRACT = "ORE.BLACKBOARD.USG_MODULE_KNOWLEDGE"
+BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT = "ORE.BLACKBOARD.NEUROSYMBOLIC_REQUEST"
 BLACKBOARD_CONTRACT_VERSION = "1.0.0"
 
 
@@ -118,6 +119,19 @@ def _validate_corrective_request_payload(payload: Any) -> bool | None:
     return isinstance(payload.get("request"), RecurrentFeedbackRequest)
 
 
+def _validate_neurosymbolic_request_payload(payload: Any) -> bool | None:
+    """Validate a typed Point 3 request bound to its content fingerprint."""
+    if not isinstance(payload, Mapping):
+        return False
+    from ore_neurosymbolic.request_models import ReasoningRequest
+
+    request = payload.get("request")
+    return (
+        isinstance(request, ReasoningRequest)
+        and payload.get("request_fingerprint") == request.fingerprint()
+    )
+
+
 def register_blackboard_contracts(catalog: ContractCatalog) -> tuple[Any, ...]:
     """Register the blackboard's typed contracts idempotently (Step 16 contract checks)."""
     definitions: list[Any] = []
@@ -137,6 +151,8 @@ def register_blackboard_contracts(catalog: ContractCatalog) -> tuple[Any, ...]:
          ("rules",)),
         (BLACKBOARD_CORRECTIVE_REQUEST_CONTRACT, _validate_corrective_request_payload,
          ("request",)),
+        (BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT, _validate_neurosymbolic_request_payload,
+         ("request", "request_fingerprint")),
     )
     for contract_id, validator, required_fields in specs:
         if (contract_id, BLACKBOARD_CONTRACT_VERSION) in existing:
@@ -318,6 +334,7 @@ __all__ = [
     "BLACKBOARD_FINDING_BATCH_CONTRACT",
     "BLACKBOARD_INPUT_CONTRACT",
     "BLACKBOARD_MEMORY_STORE_CONTRACT",
+    "BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT",
     "BLACKBOARD_SNAPSHOT_CONTRACT",
     "BLACKBOARD_VERIFICATION_RULES_CONTRACT",
     "classify_publication_failure",

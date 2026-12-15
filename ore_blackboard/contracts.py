@@ -308,6 +308,7 @@ class BlackboardTaskRequest:
     memory_encoding_request: Mapping[str, Any] | None = None
     recurrent_feedback_request: Any | None = None
     verification_rules: tuple[Mapping[str, Any], ...] | None = None
+    neurosymbolic_request: Any | None = None
     retrieved_memories: tuple[Mapping[str, Any], ...] | None = None
     caller_evidence: tuple[Mapping[str, Any], ...] = ()
     prior_run_id: str | None = None
@@ -365,6 +366,17 @@ class BlackboardTaskRequest:
             optional = tuple(
                 item for item in optional if item != "cognition.corrective_learning"
             )
+        if self.neurosymbolic_request is not None:
+            from ore_neurosymbolic.request_models import ReasoningRequest
+
+            if not isinstance(self.neurosymbolic_request, ReasoningRequest):
+                raise TypeError(
+                    "neurosymbolic_request must be a typed ore_neurosymbolic.ReasoningRequest"
+                )
+            required = tuple(dict.fromkeys((*required, "reasoning.neurosymbolic")))
+            optional = tuple(
+                item for item in optional if item != "reasoning.neurosymbolic"
+            )
         object.__setattr__(self, "required_capabilities", required)
         object.__setattr__(self, "optional_capabilities", optional)
         object.__setattr__(self, "execution_mode", mode)
@@ -400,6 +412,10 @@ class BlackboardTaskRequest:
             "recurrent_feedback_request": (
                 self.recurrent_feedback_request.to_dict()
                 if self.recurrent_feedback_request is not None else None
+            ),
+            "neurosymbolic_request_fingerprint": (
+                self.neurosymbolic_request.fingerprint()
+                if self.neurosymbolic_request is not None else None
             ),
             "verification_rules": (
                 [dict(item) for item in self.verification_rules] if self.verification_rules else None

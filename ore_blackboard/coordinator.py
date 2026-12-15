@@ -50,6 +50,7 @@ from .execution import (
     SpecialistInvocation,
     build_input_root_artifact,
     build_memory_artifact,
+    build_neurosymbolic_request_artifact,
     build_rules_artifact,
     build_snapshot_artifact,
     make_run_context,
@@ -598,6 +599,10 @@ class BlackboardCoordinator:
         if request.verification_rules:
             planning_artifacts["verification_rules"] = build_rules_artifact(
                 tuple(request.verification_rules), run_id,
+            )
+        if request.neurosymbolic_request is not None:
+            planning_artifacts["neurosymbolic_request"] = build_neurosymbolic_request_artifact(
+                request.neurosymbolic_request, run_id,
             )
         plan = build_dependency_plan(self.registry, self.catalog, request, planning_artifacts)
         self._record_step(step_records, 7, {

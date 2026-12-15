@@ -2247,11 +2247,12 @@ def default_specialists(
     syntax and semantic composition use native ORE processors. An optional
     caller-owned Point 7 store and Point 24 controller may be injected.
     """
-    from .native_specialists import NativeSyntaxSpecialist
+    from .native_specialists import NativeSyntaxSpecialist, NeuroSymbolicSpecialist
 
     return (
         LexicalSpecialist(),
         NativeSyntaxSpecialist(),
+        NeuroSymbolicSpecialist(),
         SemanticSpecialist(),
         MemorySpecialist(memory_store=memory_store),
         CorrectiveLearningSpecialist(

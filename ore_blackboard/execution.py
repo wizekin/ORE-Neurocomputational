@@ -210,6 +210,27 @@ def build_rules_artifact(rules: tuple[Mapping[str, Any], ...], run_id: str) -> C
     )
 
 
+def build_neurosymbolic_request_artifact(request: Any, run_id: str) -> ContractArtifact:
+    """Wrap one typed neuro-symbolic request for a blackboard reasoning specialist."""
+    from .bridge import (
+        BLACKBOARD_CONTRACT_VERSION,
+        BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT,
+    )
+
+    fingerprint = request.fingerprint()
+    return ContractArtifact(
+        envelope=_envelope(
+            BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT,
+            BLACKBOARD_CONTRACT_VERSION,
+            run_id,
+            "ore.blackboard.coordinator",
+            {"request_fingerprint": fingerprint},
+        ),
+        payload={"request": request, "request_fingerprint": fingerprint},
+        metadata={"caller_supplied": True, "typed_request": True},
+    )
+
+
 def _envelope(contract_id: str, version: str, run_id: str, producer_id: str,
               config: Mapping[str, Any]) -> Any:
     """Create a contract envelope with a deterministic config hash."""
@@ -392,6 +413,7 @@ __all__ = [
     "SpecialistInvocation",
     "build_input_root_artifact",
     "build_memory_artifact",
+    "build_neurosymbolic_request_artifact",
     "build_rules_artifact",
     "build_snapshot_artifact",
     "make_run_context",

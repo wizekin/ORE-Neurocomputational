@@ -6,7 +6,8 @@ pipelines and publish their complete inspectable outputs as workspace findings.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, ClassVar
 
 from ore_contracts.module_manifest import (
@@ -19,10 +20,14 @@ from ore_contracts.module_manifest import (
 from ore_contracts.module_protocol import ModuleResult, ModuleStatus
 from ore_syntax.contracts import SyntaxConfig, SyntaxRequest
 from ore_syntax.pipeline import SyntaxProcessor
+from ore_neurosymbolic.contracts import EpistemicStatus, SemanticFact
+from ore_neurosymbolic.coordinator import NeuroSymbolicReasoningCoordinator
+from ore_neurosymbolic.request_models import ReasoningRequest
 
 from .bridge import (
     BLACKBOARD_FINDING_BATCH_CONTRACT,
     BLACKBOARD_INPUT_CONTRACT,
+    BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT,
     BLACKBOARD_SNAPSHOT_CONTRACT,
 )
 from .specialists import _BLACKBOARD_PACKAGE_VERSION, _ReferenceSpecialist
@@ -201,4 +206,287 @@ class NativeSyntaxSpecialist(_ReferenceSpecialist):
         )
 
 
-__all__ = ["NativeSyntaxSpecialist"]
+class NeuroSymbolicSpecialist(_ReferenceSpecialist):
+    """Run Point 3 reasoning over the current blackboard semantic hypotheses.
+
+    Caller-supplied typed facts and rules remain explicit. Accepted blackboard
+    semantic hypotheses are projected into HYPOTHESIS-tagged SemanticFact
+    records with original finding IDs as source references. The Point 3 engine
+    retains its bounded proof workspace; outputs return through the Point 1
+    artifact bridge into the authoritative cognitive workspace.
+    """
+
+    module_id = "ore.blackboard.neurosymbolic_reasoning_specialist"
+    write_fields: ClassVar[dict[str, str]] = {
+        "reasoning_out": "semantic_hypotheses",
+        "reasoning_questions": "unresolved_questions",
+        "reasoning_trace": "artifact_references",
+    }
+    subscription_fields = ("syntactic_hypotheses",)
+    sensitivity_weights: ClassVar[dict[str, float]] = {"syntactic_hypotheses": 1.0}
+    activation_threshold = 0.0
+
+    def __init__(self, coordinator: NeuroSymbolicReasoningCoordinator | None = None) -> None:
+        self.coordinator = coordinator or NeuroSymbolicReasoningCoordinator()
+
+    def describe(self) -> ModuleManifest:
+        return ModuleManifest(
+            identity=ModuleIdentity(
+                module_id=self.module_id,
+                module_version=_BLACKBOARD_PACKAGE_VERSION,
+                module_name="ORE neuro-symbolic reasoning workspace specialist",
+                package_path="ore_blackboard.native_specialists",
+            ),
+            responsibilities=(
+                "Run the existing Point 3 symbolic reasoning, proof, ambiguity and conflict pipeline.",
+                "Use semantic hypotheses from the current blackboard snapshot as source-linked hypotheses.",
+                "Publish derived conclusions, unresolved conflicts and the complete reasoning trace through Point 1.",
+            ),
+            input_ports=(
+                InputPort(
+                    "workspace_snapshot", BLACKBOARD_SNAPSHOT_CONTRACT, ("1.0.0",),
+                    required=True, expected_data_type="builtins.dict",
+                ),
+                InputPort(
+                    "neurosymbolic_request", BLACKBOARD_NEUROSYMBOLIC_REQUEST_CONTRACT, ("1.0.0",),
+                    required=True, expected_data_type="builtins.dict",
+                ),
+            ),
+            output_ports=(
+                OutputPort(
+                    "reasoning_out", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
+                    "builtins.dict", "Point 3 conclusions as semantic hypotheses.",
+                ),
+                OutputPort(
+                    "reasoning_questions", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
+                    "builtins.dict", "Point 3 conflicts and ambiguity as unresolved questions.",
+                ),
+                OutputPort(
+                    "reasoning_trace", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
+                    "builtins.dict", "Point 3 proof, operation and reproducibility trace.",
+                ),
+            ),
+            capabilities=("reasoning.neurosymbolic",),
+            dependencies=(ModuleDependency("ore.blackboard.semantic_specialist", required=True),),
+            limitations=(
+                "The Point 3 engine's run-local proof workspace is not the authoritative ORE workspace.",
+                "Only structured semantic hypotheses with finding IDs are projected into reasoning facts.",
+                "Workspace-derived facts are tagged HYPOTHESIS and cannot silently become verified facts.",
+                "Caller-supplied rules and facts must be explicit typed ReasoningRequest inputs.",
+            ),
+        )
+
+    @staticmethod
+    def _workspace_facts(
+        state: Mapping[str, Any],
+    ) -> tuple[tuple[SemanticFact, ...], dict[str, str], int]:
+        """Project only source-linked predicate/argument structures into hypothesis facts."""
+        raw_records = state.get("semantic_hypotheses", ())
+        if isinstance(raw_records, Mapping):
+            records: list[Any] = []
+            for value in raw_records.values():
+                if isinstance(value, Mapping):
+                    records.append(value)
+                elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+                    records.extend(value)
+        elif isinstance(raw_records, Sequence) and not isinstance(raw_records, (str, bytes)):
+            records = list(raw_records)
+        else:
+            records = []
+
+        facts: list[SemanticFact] = []
+        source_by_fact: dict[str, str] = {}
+        skipped = 0
+        for record in records:
+            if not isinstance(record, Mapping):
+                skipped += 1
+                continue
+            payload = record.get("payload")
+            payload = payload if isinstance(payload, Mapping) else record
+            finding_id = record.get("finding_id") or payload.get("finding_id")
+            subject = payload.get("agent") or payload.get("subject")
+            predicate = payload.get("predicate") or payload.get("verb")
+            object_value = payload.get("patient") or payload.get("object")
+            if not (
+                isinstance(finding_id, str) and finding_id
+                and isinstance(subject, str) and subject
+                and isinstance(predicate, str) and predicate
+                and isinstance(object_value, str) and object_value
+            ):
+                skipped += 1
+                continue
+            fact_id = f"blackboard:{finding_id}"
+            qualifiers = payload.get("qualifiers", {})
+            facts.append(SemanticFact(
+                fact_id=fact_id,
+                subject=subject,
+                predicate=predicate,
+                object_value=object_value,
+                qualifiers=dict(qualifiers) if isinstance(qualifiers, Mapping) else {},
+                polarity=(
+                    payload["polarity"]
+                    if isinstance(payload.get("polarity"), bool)
+                    else not bool(payload.get("negated", False))
+                ),
+                epistemic_status=EpistemicStatus.HYPOTHESIS,
+                source_refs=(finding_id,),
+            ))
+            source_by_fact[fact_id] = finding_id
+        return tuple(facts), source_by_fact, skipped
+
+    def execute(self, inputs: Mapping[str, Any], context: Any) -> ModuleResult:
+        """Reason over explicit caller knowledge plus the current workspace hypotheses."""
+        snapshot = inputs["workspace_snapshot"].payload
+        request_payload = inputs["neurosymbolic_request"].payload
+        request = request_payload["request"]
+        if not isinstance(request, ReasoningRequest):
+            raise TypeError("neurosymbolic_request artifact did not contain a ReasoningRequest")
+        if request_payload.get("request_fingerprint") != request.fingerprint():
+            raise ValueError("neurosymbolic request fingerprint mismatch")
+
+        workspace_facts, source_by_fact, skipped = self._workspace_facts(
+            snapshot.get("state", {}),
+        )
+        facts_by_id = {item.fact_id: item for item in request.facts}
+        for fact in workspace_facts:
+            facts_by_id.setdefault(fact.fact_id, fact)
+        effective_request = replace(request, facts=tuple(facts_by_id.values()))
+        run = self.coordinator.run(effective_request)
+
+        findings: list[dict[str, Any]] = []
+        conclusion_ids: list[str] = []
+        for conclusion in run.conclusions:
+            payload = conclusion.to_dict()
+            workspace_sources = sorted({
+                source_by_fact[fact_id]
+                for fact_id in conclusion.source_fact_ids
+                if fact_id in source_by_fact
+            })
+            payload.update({
+                "proposition": conclusion.conclusion.signature(),
+                "reasoning_engine": "ore_neurosymbolic",
+                "source_workspace_finding_ids": workspace_sources,
+                "blackboard_snapshot_revision": int(snapshot.get("revision", 0)),
+                "reasoning_workspace_id": run.workspace_id,
+                "reasoning_workspace_revision": run.workspace_revision,
+            })
+            findings.append({
+                "field": "semantic_hypotheses",
+                "key": f"neurosymbolic:{conclusion.finding_id}",
+                "finding_type": "neurosymbolic_derived_hypothesis",
+                "payload": payload,
+                "source": "ore_neurosymbolic",
+                "rules_applied": (),
+                "dependencies": tuple(workspace_sources),
+                "notes": (
+                    "Point 3 derived conclusion. Epistemic status and proof class are "
+                    "preserved; publication does not promote the result to verified fact."
+                ),
+            })
+            conclusion_ids.append(conclusion.finding_id)
+
+        for index, conflict in enumerate(run.conflicts):
+            payload = conflict.to_dict()
+            conflict_id = str(payload.get("conflict_id") or f"{run.run_id}:conflict:{index}")
+            findings.append({
+                "field": "unresolved_questions",
+                "key": f"neurosymbolic-conflict:{conflict_id}",
+                "finding_type": "neurosymbolic_conflict",
+                "payload": {
+                    **payload,
+                    "question_id": f"neurosymbolic-conflict:{conflict_id}",
+                    "question": "Point 3 retained competing or contradictory reasoning claims.",
+                    "question_type": "neurosymbolic_conflict",
+                    "resolved": False,
+                    "status": "unresolved",
+                    "blackboard_snapshot_revision": int(snapshot.get("revision", 0)),
+                },
+                "source": "ore_neurosymbolic",
+                "rules_applied": (),
+                "dependencies": (),
+                "notes": "Both claims are retained; no conflict is resolved by arrival order.",
+            })
+
+        for index, group in enumerate(run.ambiguity_groups):
+            group_payload = dict(group)
+            group_id = str(group_payload.get("group_id") or f"{run.run_id}:ambiguity:{index}")
+            findings.append({
+                "field": "unresolved_questions",
+                "key": f"neurosymbolic-ambiguity:{group_id}",
+                "finding_type": "neurosymbolic_ambiguity",
+                "payload": {
+                    **group_payload,
+                    "question_id": f"neurosymbolic-ambiguity:{group_id}",
+                    "question": "Point 3 retained multiple plausible interpretations.",
+                    "question_type": "neurosymbolic_ambiguity",
+                    "resolved": False,
+                    "status": "unresolved",
+                    "blackboard_snapshot_revision": int(snapshot.get("revision", 0)),
+                },
+                "source": "ore_neurosymbolic",
+                "rules_applied": (),
+                "dependencies": (),
+                "notes": "Ambiguous alternatives remain separate until discriminating evidence is available.",
+            })
+
+        findings.append({
+            "field": "artifact_references",
+            "key": f"neurosymbolic-run:{run.run_id}",
+            "finding_type": "neurosymbolic_reasoning_run",
+            "payload": {
+                "reference_type": "neurosymbolic_reasoning_run",
+                "run_id": run.run_id,
+                "task_id": run.task_id,
+                "status": run.status,
+                "status_reason": run.status_reason,
+                "reasoning_workspace_id": run.workspace_id,
+                "reasoning_workspace_revision": run.workspace_revision,
+                "blackboard_workspace_revision": int(snapshot.get("revision", 0)),
+                "ruleset_version": run.ruleset_version,
+                "operation_coverage": list(run.operation_coverage),
+                "trace": [dict(item) for item in run.trace],
+                "proof_summary": dict(run.proof_summary),
+                "metrics": dict(run.metrics),
+                "reproducibility": dict(run.reproducibility),
+                "conclusion_finding_ids": conclusion_ids,
+                "published_finding_ids": list(run.published_finding_ids),
+                "review_requested_ids": list(run.review_requested_ids),
+                "goal_satisfied": run.goal_satisfied,
+            },
+            "source": "ore_neurosymbolic",
+            "rules_applied": ("preserve_point03_trace_and_proof_references",),
+            "dependencies": (),
+            "notes": "Run-local Point 3 trace linked into the authoritative Point 1 workspace.",
+        })
+
+        diagnostics = {
+            "engine": "ore_neurosymbolic.NeuroSymbolicReasoningCoordinator",
+            "status": run.status,
+            "reasoning_workspace_id": run.workspace_id,
+            "reasoning_workspace_revision": run.workspace_revision,
+            "blackboard_snapshot_revision": int(snapshot.get("revision", 0)),
+            "caller_fact_count": len(request.facts),
+            "workspace_fact_count": len(workspace_facts),
+            "workspace_fact_ids": sorted(source_by_fact.values()),
+            "unstructured_or_unlinked_workspace_semantics_skipped": skipped,
+            "conclusion_count": len(run.conclusions),
+            "conflict_count": len(run.conflicts),
+            "ambiguity_group_count": len(run.ambiguity_groups),
+            "operation_count": len(run.operation_coverage),
+            "trace_completeness": run.trace_completeness,
+        }
+        return ModuleResult(
+            module_id=self.module_id,
+            module_version=_BLACKBOARD_PACKAGE_VERSION,
+            status=ModuleStatus.FAILED if run.status == "failed" else ModuleStatus.SUCCESS,
+            artifacts=(self._batch(findings, context.run_id, self.module_id, diagnostics),),
+            diagnostics=diagnostics,
+            provenance={
+                "processor": "ore_neurosymbolic.NeuroSymbolicReasoningCoordinator",
+                "source_workspace_revision": int(snapshot.get("revision", 0)),
+                "workspace_semantics_are_hypotheses": True,
+            },
+        )
+
+
+__all__ = ["NativeSyntaxSpecialist", "NeuroSymbolicSpecialist"]

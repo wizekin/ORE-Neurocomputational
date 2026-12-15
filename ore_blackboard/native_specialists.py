@@ -227,7 +227,7 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
     activation_threshold = 0.0
 
     def __init__(self, coordinator: NeuroSymbolicReasoningCoordinator | None = None) -> None:
-        self.coordinator = coordinator or NeuroSymbolicReasoningCoordinator()
+        self.coordinator = coordinator
 
     def describe(self) -> ModuleManifest:
         return ModuleManifest(
@@ -316,13 +316,21 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
                 skipped += 1
                 continue
             fact_id = f"blackboard:{finding_id}"
-            qualifiers = payload.get("qualifiers", {})
+            raw_qualifiers = payload.get("qualifiers", {})
+            qualifiers = dict(raw_qualifiers) if isinstance(raw_qualifiers, Mapping) else {}
+            for qualifier_name in (
+                "agent_sense", "predicate_sense", "patient_sense",
+                "semantic_concept_ids", "predicate_frame_ids",
+                "predicate_frame_statuses", "context_ids", "usg_evidence",
+            ):
+                if qualifier_name in payload:
+                    qualifiers[qualifier_name] = payload[qualifier_name]
             facts.append(SemanticFact(
                 fact_id=fact_id,
                 subject=subject,
                 predicate=predicate,
                 object_value=object_value,
-                qualifiers=dict(qualifiers) if isinstance(qualifiers, Mapping) else {},
+                qualifiers=qualifiers,
                 polarity=(
                     payload["polarity"]
                     if isinstance(payload.get("polarity"), bool)
@@ -349,9 +357,21 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
         )
         facts_by_id = {item.fact_id: item for item in request.facts}
         for fact in workspace_facts:
-            facts_by_id.setdefault(fact.fact_id, fact)
-        effective_request = replace(request, facts=tuple(facts_by_id.values()))
-        run = self.coordinator.run(effective_request)
+            if fact.fact_id in facts_by_id:
+                source_by_fact.pop(fact.fact_id, None)
+            else:
+                facts_by_id[fact.fact_id] = fact
+        reasoning_task_id = (
+            f"{request.task_id}:blackboard:{snapshot.get('workspace_id')}:"
+            f"{int(snapshot.get('revision', 0))}"
+        )
+        effective_request = replace(
+            request,
+            facts=tuple(facts_by_id.values()),
+            task_id=reasoning_task_id,
+        )
+        coordinator = self.coordinator or NeuroSymbolicReasoningCoordinator()
+        run = coordinator.run(effective_request)
 
         findings: list[dict[str, Any]] = []
         conclusion_ids: list[str] = []
@@ -437,6 +457,8 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
                 "reference_type": "neurosymbolic_reasoning_run",
                 "run_id": run.run_id,
                 "task_id": run.task_id,
+                "caller_reasoning_task_id": request.task_id,
+                "reasoning_request_fingerprint": request.fingerprint(),
                 "status": run.status,
                 "status_reason": run.status_reason,
                 "reasoning_workspace_id": run.workspace_id,

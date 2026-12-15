@@ -91,5 +91,6 @@ def test_workspace_semantics_are_projected_as_source_linked_hypotheses():
     assert len(facts) == 1
     assert facts[0].epistemic_status is EpistemicStatus.HYPOTHESIS
     assert facts[0].source_refs == ("semantic-finding-1",)
+    assert facts[0].qualifiers["agent_sense"] == "a male child"
     assert source_map == {"blackboard:semantic-finding-1": "semantic-finding-1"}
     assert skipped == 1

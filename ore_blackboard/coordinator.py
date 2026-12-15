@@ -410,7 +410,11 @@ class BlackboardCoordinator:
                 "heuristic": True,
                 "enabled": False,
             }
-        relevance = {module_id: float(score) for module_id, score in eligible}
+        maximum_relevance = max((float(score) for _module_id, score in eligible), default=0.0)
+        relevance = {
+            module_id: float(score) / maximum_relevance if maximum_relevance > 0 else 0.0
+            for module_id, score in eligible
+        }
         required = set(request.required_capabilities)
         demands = []
         for specialist in self.specialists:

@@ -51,8 +51,8 @@ def _validate_finding_batch(payload: Any) -> bool | None:
         if envelope.get("field") not in {
             "current_input", "current_goal", "lexical_hypotheses", "syntactic_hypotheses",
             "semantic_hypotheses", "discourse_context", "working_memory",
-            "retrieved_memories", "unresolved_questions", "module_status",
-            "artifact_references",
+            "retrieved_memories", "unresolved_questions", "corrective_learning",
+            "module_status", "artifact_references",
         }:
             return False
         confidence = envelope.get("confidence")

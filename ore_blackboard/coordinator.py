@@ -1696,7 +1696,7 @@ class BlackboardCoordinator:
                         "contribution": item.contribution,
                         "weight": item.weight,
                         "correlation_group": item.correlation_group,
-                        "metadata": dict(item.metadata),
+                        "metadata": dict(item.metadata or {}),
                     }
                     for item in score.used_evidence
                 ),

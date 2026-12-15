@@ -2415,6 +2415,7 @@ def default_specialists(
     controller may be injected.
     """
     from .native_specialists import NativeSyntaxSpecialist, NeuroSymbolicSpecialist
+    from .predictive_feedback import PredictiveCorrectiveLearningSpecialist
 
     return (
         LexicalSpecialist(),
@@ -2422,7 +2423,7 @@ def default_specialists(
         SemanticSpecialist(),
         NeuroSymbolicSpecialist(),
         MemorySpecialist(memory_store=memory_store),
-        CorrectiveLearningSpecialist(
+        PredictiveCorrectiveLearningSpecialist(
             controller=corrective_controller,
             memory_store=memory_store,
         ),

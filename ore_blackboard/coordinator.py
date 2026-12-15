@@ -394,6 +394,48 @@ class BlackboardCoordinator:
         builder = ExecutionPlanBuilder(self.registry, resource_coordinator.estimator)
         return builder.build(profile).to_dict()
 
+    def _build_module_priority_plan(
+        self,
+        eligible: Iterable[tuple[str, float]],
+        request: BlackboardTaskRequest,
+        resource_coordinator: BlackboardResourceCoordinator,
+    ) -> dict[str, Any]:
+        """Rank eligible specialists without dropping required capability providers."""
+        if not self.policy.ablations.resource_aware_choice:
+            ordered = sorted(eligible, key=lambda item: (-item[1], item[0]))
+            return {
+                "module_order": [module_id for module_id, _score in ordered],
+                "modules": [],
+                "mandatory_modules_preserved": True,
+                "heuristic": True,
+                "enabled": False,
+            }
+        relevance = {module_id: float(score) for module_id, score in eligible}
+        required = set(request.required_capabilities)
+        demands = []
+        for specialist in self.specialists:
+            manifest = specialist.describe()
+            module_id = manifest.identity.module_id
+            if module_id not in relevance:
+                continue
+            capabilities = tuple(manifest.capabilities)
+            demands.append({
+                "module_id": module_id,
+                "capabilities": capabilities,
+                "mandatory": bool(required.intersection(capabilities)),
+                "relevance": relevance[module_id],
+                "priority": relevance[module_id],
+            })
+        return resource_coordinator.prioritize_modules(demands)
+
+    def _remaining_activation_budget(self, cycle: _CycleState) -> int:
+        """Reserve both global activation and module-call capacity for remaining work."""
+        return max(0, min(
+            self.policy.budgets.max_activations - cycle.activations,
+            self.policy.budgets.max_module_calls - cycle.module_calls,
+            self.policy.budgets.max_activations,
+        ))
+
     def _gate_module(self, workspace: SharedWorkspace, module_id: str) -> dict[str, Any]:
         """Raise a module's activation threshold while its circuit is open (Steps 14, 26)."""
         subscription = workspace.subscriptions.get(module_id)
@@ -757,6 +799,7 @@ class BlackboardCoordinator:
         goal_evaluations: list[Any] = []
         previous_goal = None
         stop_reason = "idle_no_pending_work"
+        resource_round_plans: list[dict[str, Any]] = []
         while True:
             current_snapshot = workspace.snapshot()
             changes = measure_workspace_changes(baseline_state, current_snapshot.state)
@@ -777,6 +820,11 @@ class BlackboardCoordinator:
                 ],
             }, cycle=cycle.rounds)
             eligible = workspace.subscriptions.eligible(deltas)
+            priority_plan = self._build_module_priority_plan(
+                eligible, request, resource_coordinator,
+            )
+            resource_round_plans.append({"cycle": cycle.rounds, **priority_plan})
+            activation_limit = self._remaining_activation_budget(cycle)
             self._record_step(step_records, 12, {
                 "eligible": [
                     {"module_id": module_id, "relevance": round(score, 4)}
@@ -799,10 +847,20 @@ class BlackboardCoordinator:
                 }, cycle=cycle.rounds)
                 self._record_step(step_records, 15, {
                     "max_workers": scheduler.max_workers,
+                    "activation_limit": activation_limit,
+                    "module_order": list(priority_plan.get("module_order", ())),
+                    "resource_priorities": list(priority_plan.get("modules", ())),
                     "gated_modules": sorted(gated),
+                    "mandatory_capabilities_preserved": bool(
+                        priority_plan.get("mandatory_modules_preserved", True)
+                    ),
                 }, cycle=cycle.rounds)
                 activations, publications = scheduler.run_round(
-                    workspace, tuple(deltas), deltas,
+                    workspace,
+                    tuple(deltas),
+                    deltas,
+                    module_order=priority_plan.get("module_order"),
+                    activation_limit=activation_limit,
                 )
                 feedback_publications = self._publish_usg_feedback(
                     workspace, usg, publications,
@@ -954,6 +1012,8 @@ class BlackboardCoordinator:
                 duration_ms=record.duration_ms, suppressed=record.suppressed,
                 error=record.error,
             )
+
+        resource_plan["module_execution_rounds"] = resource_round_plans
 
         # Step 27 - reconstruct the reasoning and provenance trace.
         trace_builder = self._populate_finding_trace(

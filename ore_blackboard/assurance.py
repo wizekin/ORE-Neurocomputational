@@ -8,7 +8,8 @@ remain explicitly different epistemic categories.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from .contracts import COGNITIVE_CONTROL_PRODUCER, sha256_json
 
@@ -116,8 +117,10 @@ def build_run_assurance_report(
     for module_id, records in sorted(module_stats.items()):
         active = [item for item in records if not bool(_field(item, "suppressed", False))]
         successes = sum(str(_field(item, "status", "")).casefold() == "success" for item in active)
-        failures = sum(
-            str(_field(item, "status", "")).casefold() not in {"success", "pending"}
+        failures = sum(str(_field(item, "status", "")).casefold() == "failed" for item in active)
+        abstentions = sum(str(_field(item, "status", "")).casefold() == "abstained" for item in active)
+        other_outcomes = sum(
+            str(_field(item, "status", "")).casefold() not in {"success", "failed", "abstained"}
             for item in active
         )
         attempts = len(active)
@@ -125,6 +128,8 @@ def build_run_assurance_report(
             "attempts": attempts,
             "successes": successes,
             "failures": failures,
+            "abstentions": abstentions,
+            "other_outcomes": other_outcomes,
             "suppressed": len(records) - attempts,
             "observed_success_fraction": round(successes / attempts, 6) if attempts else None,
             "evidence_state": (

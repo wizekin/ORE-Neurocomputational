@@ -1836,6 +1836,7 @@ class CorrectiveLearningSpecialist(_ReferenceSpecialist):
     ) -> tuple[Any, dict[str, Any]]:
         """Add semantic conflict and information-gap signals without manufacturing evidence."""
         from dataclasses import replace
+
         from ore_corrective_learning import ConflictDimension
 
         state = snapshot.get("state", {}) if isinstance(snapshot, Mapping) else {}

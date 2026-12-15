@@ -1,0 +1,66 @@
+name: Full Repository Pytest
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install project and development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Index and validate SQLite source annotations
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          from ore_logger.catalog import sync_repository
+          from ore_logger.database import LoggerDatabase
+
+          database = LoggerDatabase(Path("ore_logs/ore_logger.sqlite3"))
+          report = sync_repository(database, Path("."))
+          with database.connection() as connection:
+              missing_files = connection.execute(
+                  """SELECT COUNT(*) FROM source_files AS source
+                     LEFT JOIN annotations AS annotation
+                     ON annotation.source_path = source.source_path
+                     WHERE annotation.symbol_id IS NULL"""
+              ).fetchone()[0]
+              empty_annotations = connection.execute(
+                  """SELECT COUNT(*) FROM annotations
+                     WHERE annotation IS NULL OR trim(annotation) = ''"""
+              ).fetchone()[0]
+
+          if report["parse_errors"] or missing_files or empty_annotations:
+              raise SystemExit(
+                  "SQLite source annotation check failed: "
+                  f"{report=}, {missing_files=}, {empty_annotations=}"
+              )
+          print(
+              "SQLite annotations indexed for "
+              f"{report['files_seen']} Python files and "
+              f"{report['symbols_written']} definitions."
+          )
+          PY
+
+      - name: Run the complete repository test suite
+        run: python -m pytest -q

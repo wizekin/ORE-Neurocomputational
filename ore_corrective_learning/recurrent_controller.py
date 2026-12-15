@@ -243,6 +243,8 @@ class RecurrentFeedbackController:
         for item in dimensions:
             if item.weight <= 0.0:
                 continue
+            if item.compatibility_score is None and not item.missing_information:
+                continue
             key = (item.dimension, item.source)
             current = unique.get(key)
             if current is None or item.weight > current.weight:

@@ -10,3 +10,16 @@ __pycache__/
 .ruff_cache/
 .venv/
 venv/
+.vscode/
+*.egg-info/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local pytest captures and generated result reports
+pytest-local-results*.txt
+pytest-console*.txt
+pytest-results*.xml
+ore_test_log.txt
+ore_test_results.xml
+test-results.txt

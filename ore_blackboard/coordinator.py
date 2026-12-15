@@ -67,6 +67,7 @@ from .registry import operation_by_step
 from .resources import BlackboardResourceCoordinator, exponential_backoff
 from .specialists import default_specialists
 from .trace import ProvenanceTraceBuilder
+from .assurance import build_run_assurance_report
 from .usg_integration import BlackboardUSGSnapshot, publish_usg_reference
 
 _STATUS_LABELS = {
@@ -1045,10 +1046,24 @@ class BlackboardCoordinator:
         completeness, untraceable = trace_builder.completeness(final_findings)
         final_state = workspace.snapshot().state
         integrity_ok = trace_builder.verify_input_integrity(str(final_state.get("current_input", "")))
+        assurance_report = build_run_assurance_report(
+            accepted_findings=workspace.findings,
+            pending_findings=workspace.pending_findings,
+            rejected_findings=workspace.rejected_findings,
+            invocation_records=computation_registry.records(),
+            trace_nodes=trace_builder.nodes,
+            trace_edges=trace_builder.edges,
+            trace_completeness=completeness,
+            input_integrity_ok=integrity_ok,
+        )
         self._record_step(step_records, 27, {
             "trace_completeness": round(completeness, 4),
             "untraceable_finding_ids": list(untraceable),
             "integrity_ok": integrity_ok,
+            "assurance_status": assurance_report["status"],
+            "assurance_failed_checks": [
+                item["check_id"] for item in assurance_report["checks"] if not item["passed"]
+            ],
             "node_count": len(trace_builder.nodes),
             "edge_count": len(trace_builder.edges),
         })
@@ -1078,6 +1093,7 @@ class BlackboardCoordinator:
             resource_plan=resource_plan,
             started=started,
             invocations=computation_registry,
+            assurance_report=assurance_report,
         )
 
         # Step 31 - learned updates stay outside ordinary inference.
@@ -1317,7 +1333,7 @@ class BlackboardCoordinator:
         trace_builder: ProvenanceTraceBuilder, completeness: float,
         integrity_ok: bool, usg: BlackboardUSGSnapshot | None, plan: Any,
         resource_plan: Mapping[str, Any], started: float,
-        invocations: ComputationRegistry,
+        invocations: ComputationRegistry, assurance_report: Mapping[str, Any],
     ) -> BlackboardTaskResult:
         """Assemble the final result with epistemic categories separate (Step 28)."""
         state = workspace.snapshot().state
@@ -1494,6 +1510,7 @@ class BlackboardCoordinator:
             operation_coverage=tuple(
                 dict.fromkeys(record["operation_id"] for record in step_records)
             ),
+            assurance=dict(assurance_report),
         )
 
     def _rank_hypotheses(self, workspace: SharedWorkspace) -> list[SupportedHypothesis]:

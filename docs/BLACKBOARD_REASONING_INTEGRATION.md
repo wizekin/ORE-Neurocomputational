@@ -132,3 +132,33 @@ Focused regression tests:
 ```bash
 python -m pytest tests/test_blackboard_resource_allocation.py -q
 ```
+
+
+## Area 6 — run-level verification, provenance, and reliability assurance
+
+The coordinator now builds an independent `ore.blackboard.run_assurance.v1`
+report after the final finding trace is reconstructed and before the task result
+is returned. The report is exposed as `BlackboardTaskResult.assurance` and
+serialized by `to_dict()`.
+
+The assurance pass checks:
+
+- Input-root digest integrity and final-finding trace completeness.
+- Finding dependency references, dangling trace edges, and trace-node presence.
+- Producer accountability against actual invocation records (with the explicit
+  cognitive-control producer exempted because it creates coordinator-owned roots).
+- Provenance source metadata and a stable payload digest for each accepted,
+  pending, and rejected finding.
+- Epistemic separation: procedural verification records are not empirical truth;
+  memory references remain context; predictive errors remain review signals;
+  derived hypotheses are not promoted to facts.
+
+Per-module reliability is summarized from actual invocation outcomes in this
+task run. Suppressed computations are not counted as attempts. The report keeps
+sample counts and marks fewer than five attempts as insufficient observations.
+The observed success fraction is a run-local diagnostic, not a calibrated
+probability or a guarantee of future performance.
+
+The assurance report is diagnostic and does not silently rewrite findings,
+promote claims, or change the task's goal outcome. Failed checks remain visible
+in the report and Step 27 operation trace.

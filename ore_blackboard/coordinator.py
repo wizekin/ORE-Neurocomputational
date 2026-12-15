@@ -1122,8 +1122,16 @@ class BlackboardCoordinator:
             time.sleep(delay)
         cycle.retries += 1
         failure["attempts"] += 1
+        activation_limit = self._remaining_activation_budget(cycle)
+        if activation_limit <= 0:
+            failure["reason"] += "; global activation/module-call budget exhausted"
+            return False
         activations, _publications = scheduler.run_round(
-            workspace, tuple(deltas), dict(deltas),
+            workspace,
+            tuple(deltas),
+            dict(deltas),
+            module_order=(module_id,),
+            activation_limit=activation_limit,
         )
         cycle.activations += sum(1 for item in activations if item.queued)
         cycle.module_calls += sum(
@@ -1195,8 +1203,15 @@ class BlackboardCoordinator:
                 # Activate the alternative immediately with the triggering deltas;
                 # the failed module simply fails again and other modules are
                 # suppressed by their reusable successful outputs.
+                activation_limit = self._remaining_activation_budget(cycle)
+                if activation_limit <= 0:
+                    return None
                 activations, _publications = scheduler.run_round(
-                    workspace, tuple(deltas), dict(deltas),
+                    workspace,
+                    tuple(deltas),
+                    dict(deltas),
+                    module_order=(candidate, failed_module_id),
+                    activation_limit=activation_limit,
                 )
                 cycle.activations += sum(1 for item in activations if item.queued)
                 cycle.module_calls += sum(

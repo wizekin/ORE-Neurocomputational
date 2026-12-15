@@ -375,7 +375,12 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
 
         findings: list[dict[str, Any]] = []
         conclusion_ids: list[str] = []
+        gated_out_conclusion_ids: list[str] = []
         for conclusion in run.conclusions:
+            publication_state = getattr(conclusion.publication_state, "value", str(conclusion.publication_state))
+            if publication_state not in {"published", "review_requested"}:
+                gated_out_conclusion_ids.append(conclusion.finding_id)
+                continue
             payload = conclusion.to_dict()
             workspace_sources = sorted({
                 source_by_fact[fact_id]
@@ -404,6 +409,28 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
                 ),
             })
             conclusion_ids.append(conclusion.finding_id)
+            if publication_state == "review_requested":
+                findings.append({
+                    "field": "unresolved_questions",
+                    "key": f"neurosymbolic-review:{conclusion.finding_id}",
+                    "finding_type": "neurosymbolic_independent_review",
+                    "payload": {
+                        "question_id": f"neurosymbolic-review:{conclusion.finding_id}",
+                        "question": "This Point 3 conclusion requires independent review.",
+                        "question_type": "independent_reasoning_review",
+                        "finding_id": conclusion.finding_id,
+                        "proposition": conclusion.conclusion.signature(),
+                        "resolved": False,
+                        "status": "unresolved",
+                        "publication_state": publication_state,
+                        "proof_ref": conclusion.proof_ref,
+                        "blackboard_snapshot_revision": int(snapshot.get("revision", 0)),
+                    },
+                    "source": "ore_neurosymbolic",
+                    "rules_applied": (),
+                    "dependencies": tuple(workspace_sources),
+                    "notes": "Point 3 publication requested independent review; review is not treated as verification.",
+                })
 
         for index, conflict in enumerate(run.conflicts):
             payload = conflict.to_dict()
@@ -471,6 +498,8 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
                 "metrics": dict(run.metrics),
                 "reproducibility": dict(run.reproducibility),
                 "conclusion_finding_ids": conclusion_ids,
+                "gated_out_conclusion_ids": gated_out_conclusion_ids,
+                "run_result": run.to_dict(),
                 "published_finding_ids": list(run.published_finding_ids),
                 "review_requested_ids": list(run.review_requested_ids),
                 "goal_satisfied": run.goal_satisfied,
@@ -492,6 +521,8 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
             "workspace_fact_ids": sorted(source_by_fact.values()),
             "unstructured_or_unlinked_workspace_semantics_skipped": skipped,
             "conclusion_count": len(run.conclusions),
+            "bridged_conclusion_count": len(conclusion_ids),
+            "gated_out_conclusion_count": len(gated_out_conclusion_ids),
             "conflict_count": len(run.conflicts),
             "ambiguity_group_count": len(run.ambiguity_groups),
             "operation_count": len(run.operation_coverage),

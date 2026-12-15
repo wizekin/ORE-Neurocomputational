@@ -3,6 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from ore_blackboard.config import BlackboardPolicy
+from ore_blackboard.contracts import BlackboardTaskRequest
+from ore_blackboard.coordinator import BlackboardCoordinator
 from ore_blackboard.resources import BlackboardResourceCoordinator
 from ore_workspace.scheduler import ModuleScheduler
 
@@ -105,3 +107,68 @@ def test_scheduler_applies_resource_order_and_global_activation_limit():
         assert all(item.reason == "activation budget exhausted" for item in activations[1:])
     finally:
         scheduler.close()
+
+
+
+def test_coordinator_marks_required_specialist_dependencies_as_mandatory():
+    dependency = SimpleNamespace(module_id="required.dependency", required=True)
+    root_manifest = SimpleNamespace(
+        identity=SimpleNamespace(module_id="required.root"),
+        capabilities=("capability.required",),
+        dependencies=(dependency,),
+    )
+    dependency_manifest = SimpleNamespace(
+        identity=SimpleNamespace(module_id="required.dependency"),
+        capabilities=("capability.dependency",),
+        dependencies=(),
+    )
+    optional_manifest = SimpleNamespace(
+        identity=SimpleNamespace(module_id="optional.module"),
+        capabilities=("capability.optional",),
+        dependencies=(),
+    )
+
+    class _Specialist:
+        def __init__(self, manifest):
+            self._manifest = manifest
+
+        def describe(self):
+            return self._manifest
+
+    class _ResourceCoordinator:
+        def __init__(self):
+            self.demands = None
+
+        def prioritize_modules(self, demands):
+            self.demands = demands
+            return {
+                "module_order": [item["module_id"] for item in demands],
+                "modules": [],
+                "mandatory_modules_preserved": True,
+            }
+
+    coordinator = BlackboardCoordinator.__new__(BlackboardCoordinator)
+    coordinator.policy = BlackboardPolicy()
+    coordinator.specialists = tuple(
+        _Specialist(item)
+        for item in (root_manifest, dependency_manifest, optional_manifest)
+    )
+    resources = _ResourceCoordinator()
+    request = BlackboardTaskRequest(
+        input="bounded task",
+        goal="understand",
+        required_capabilities=("capability.required",),
+        optional_capabilities=(),
+    )
+
+    plan = coordinator._build_module_priority_plan(
+        (("required.root", 0.8), ("required.dependency", 0.4), ("optional.module", 0.9)),
+        request,
+        resources,
+    )
+
+    mandatory = {
+        item["module_id"] for item in resources.demands if item["mandatory"]
+    }
+    assert mandatory == {"required.root", "required.dependency"}
+    assert plan["module_order"][:2] == ["required.root", "required.dependency"]

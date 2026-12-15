@@ -96,3 +96,39 @@ Run the focused bridge tests with:
 ```bash
 python -m pytest tests/test_blackboard_predictive_feedback.py -q
 ```
+
+## Area 5 — adaptive coordination and bounded resource allocation
+
+Area 5 connects resource estimates to the actual blackboard activation loop.
+Previously, the coordinator built a task-level execution plan and resource
+estimates, but live event-driven rounds submitted eligible specialists in
+subscription order. The coordinator now ranks eligible modules before each
+round and passes that order into the scheduler.
+
+For each eligible specialist, the priority record retains required-capability
+status, declared capabilities, workspace-change relevance, reliability
+estimate, estimated latency and memory use, estimate provenance, heuristic
+information-gain term, comparison score, and circuit-breaker state.
+
+Required capability providers are ordered before optional specialists.
+Optional specialists whose circuit breakers are open are deferred from that
+round. A circuit-open required provider remains subject to the circuit-breaker
+safety gate; priority does not override a failed module's protection state.
+
+The scheduler accepts a deterministic module order and a per-round activation
+limit. The coordinator computes that limit from the remaining task-wide
+activation and module-call budgets, so retries and alternative-provider
+recovery cannot silently exceed those global limits. The default worker pool
+remains bounded by the task policy.
+
+Each round's priority decision is recorded in operation step 15 and retained in
+`resource_plan.module_execution_rounds`. Scores are engineering heuristics,
+not probabilities or calibrated expected information gain. The scheduler uses
+them to order eligible work; it does not use a low score to discard a mandatory
+capability or reinterpret epistemic evidence.
+
+Focused regression tests:
+
+```bash
+python -m pytest tests/test_blackboard_resource_allocation.py -q
+```

@@ -222,8 +222,14 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
         "reasoning_questions": "unresolved_questions",
         "reasoning_trace": "artifact_references",
     }
-    subscription_fields = ("syntactic_hypotheses",)
-    sensitivity_weights: ClassVar[dict[str, float]] = {"syntactic_hypotheses": 1.0}
+    subscription_fields = (
+        "syntactic_hypotheses", "semantic_hypotheses",
+        "retrieved_memories", "working_memory",
+    )
+    sensitivity_weights: ClassVar[dict[str, float]] = {
+        "syntactic_hypotheses": 1.0, "semantic_hypotheses": 0.5,
+        "retrieved_memories": 0.5, "working_memory": 0.4,
+    }
     activation_threshold = 0.0
     timeout_seconds = 45.0
 
@@ -353,9 +359,29 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
         if request_payload.get("request_fingerprint") != request.fingerprint():
             raise ValueError("neurosymbolic request fingerprint mismatch")
 
+        workspace_state = snapshot.get("state", {})
         workspace_facts, source_by_fact, skipped = self._workspace_facts(
-            snapshot.get("state", {}),
+            workspace_state,
         )
+        working_memory = workspace_state.get("working_memory", {})
+        active_memory_ids = sorted({
+            str(item.get("memory_id"))
+            for item in working_memory.values()
+            if isinstance(item, Mapping) and item.get("is_active") and item.get("memory_id")
+        }) if isinstance(working_memory, Mapping) else []
+        memory_context_references = [
+            {
+                "memory_id": str(item.get("memory_id")),
+                "memory_type": str(item.get("memory_type", "unknown")),
+                "verification_status": str(item.get("verification_status", "unknown")),
+                "source_reference": item.get("source_reference"),
+                "relevance_score": item.get("relevance_score"),
+                "confidence": item.get("confidence"),
+            }
+            for item in workspace_state.get("retrieved_memories", ())
+            if isinstance(item, Mapping)
+            and str(item.get("memory_id", "")) in active_memory_ids
+        ]
         facts_by_id = {item.fact_id: item for item in request.facts}
         for fact in workspace_facts:
             if fact.fact_id in facts_by_id:
@@ -517,6 +543,8 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
                 "reproducibility": dict(run.reproducibility),
                 "conclusion_finding_ids": conclusion_ids,
                 "gated_out_conclusion_ids": gated_out_conclusion_ids,
+                "active_memory_context": memory_context_references,
+                "memory_context_is_proof_evidence": False,
                 "run_result": run.to_dict(),
                 "published_finding_ids": list(run.published_finding_ids),
                 "review_requested_ids": list(run.review_requested_ids),
@@ -537,6 +565,8 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
             "caller_fact_count": len(request.facts),
             "workspace_fact_count": len(workspace_facts),
             "workspace_fact_ids": sorted(source_by_fact.values()),
+            "active_memory_context_count": len(memory_context_references),
+            "memory_context_is_proof_evidence": False,
             "unstructured_or_unlinked_workspace_semantics_skipped": skipped,
             "conclusion_count": len(run.conclusions),
             "bridged_conclusion_count": len(conclusion_ids),

@@ -38,3 +38,11 @@ print(result.module_results["ore.blackboard.neurosymbolic_reasoning_specialist"]
 - The Point 3 engine's run-local proof workspace is retained as a bounded reasoning ledger. Its outputs are bridged back to the Point 1 blackboard, which remains the authoritative shared workspace for ORE integration.
 
 The adapter does not generate rules from natural-language text, infer missing predicate arguments, or treat absent information as negative evidence. Meaningful rule inference requires caller-supplied typed rules or a validated USG bundle.
+
+## Memory as cognitive context (Area 3 integration)
+
+Point 7 retrieval now publishes bounded active-memory references into the shared Point 1 working_memory field. Each reference records its retention factors, score, type, source, verification status and activation state. Deactivation is a working-memory state transition; it does not delete the long-term Point 7 record.
+
+The semantic specialist receives active episodic context, verified semantic memory context, and pending semantic candidates in separate fields. These are explicitly marked context-only: episodic recollection and retrieval rank are not proof of a current proposition, and pending semantic claims are not promoted to accepted knowledge. The Point 3 reasoning run records active memory references for traceability but does not add them to its proof facts. Point 24's existing Point 7 retrieval remains a separate corrective-review pathway.
+
+Memory retrieval is still read-only by default. Durable episodic encoding continues to require an explicit, provenance-bearing encoding request and policy approval.

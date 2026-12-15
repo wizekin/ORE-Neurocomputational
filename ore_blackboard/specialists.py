@@ -280,11 +280,12 @@ class LexicalSpecialist(_ReferenceSpecialist):
             "usg_feedback_consumed_count": len(received_feedback),
             "confidence_semantics": "rule-based lexical prior; not a calibrated probability",
         }
+        all_findings = [*findings, *working_memory_findings]
         return ModuleResult(
             module_id=self.module_id,
             module_version=_BLACKBOARD_PACKAGE_VERSION,
             status=ModuleStatus.SUCCESS,
-            artifacts=(self._batch(findings, context.run_id, self.module_id, diagnostics),),
+            artifacts=(self._batch(all_findings, context.run_id, self.module_id, diagnostics),),
             diagnostics=diagnostics,
             provenance={"lexicon": "usg" if routed_knowledge is not None or usg_lexicon else "builtin_fallback"},
         )
@@ -732,10 +733,12 @@ class SemanticSpecialist(_ReferenceSpecialist):
     write_fields = {"semantic_out": "semantic_hypotheses"}
     subscription_fields = (
         "lexical_hypotheses", "syntactic_hypotheses", "unresolved_questions",
+        "retrieved_memories", "working_memory",
     )
     sensitivity_weights = {
         "lexical_hypotheses": 0.5, "syntactic_hypotheses": 0.8,
-        "unresolved_questions": 0.7,
+        "unresolved_questions": 0.7, "retrieved_memories": 0.5,
+        "working_memory": 0.4,
     }
     # Dependency-driven stage: any non-zero lexical or syntactic update is relevant.
     activation_threshold = 0.0
@@ -745,6 +748,59 @@ class SemanticSpecialist(_ReferenceSpecialist):
     )
     usg_knowledge_priority = 0.95
     MAX_PROPOSITIONS = 64
+
+    @staticmethod
+    def _memory_context(state: Mapping[str, Any]) -> dict[str, Any]:
+        """Expose active memories as context while keeping episodic and semantic status distinct."""
+        working = state.get("working_memory", {})
+        active_ids = {
+            str(item.get("memory_id"))
+            for item in working.values()
+            if isinstance(item, Mapping) and item.get("is_active") and item.get("memory_id")
+        } if isinstance(working, Mapping) else set()
+        episodic: list[dict[str, Any]] = []
+        verified_semantic: list[dict[str, Any]] = []
+        pending_semantic: list[dict[str, Any]] = []
+        references: list[str] = []
+        for item in state.get("retrieved_memories", ()):
+            if not isinstance(item, Mapping):
+                continue
+            memory_id = str(item.get("memory_id", ""))
+            if not memory_id:
+                continue
+            active = memory_id in active_ids or bool(item.get("active_for_working_memory"))
+            if not active:
+                continue
+            references.append(memory_id)
+            record = {
+                "memory_id": memory_id,
+                "content": item.get("content"),
+                "entities": item.get("entities", {}),
+                "relations": item.get("relations", ()),
+                "context": item.get("context", {}),
+                "source_reference": item.get("source_reference"),
+                "verification_status": item.get("verification_status", "unknown"),
+                "confidence": item.get("confidence"),
+                "relevance_score": item.get("relevance_score"),
+                "independence_group": item.get("independence_group"),
+                "provenance": item.get("provenance", {}),
+            }
+            memory_type = str(item.get("memory_type", "")).casefold()
+            if memory_type == "episodic":
+                episodic.append(record)
+            elif memory_type == "semantic":
+                if str(record["verification_status"]).casefold() in {"accepted", "verified"}:
+                    verified_semantic.append(record)
+                else:
+                    pending_semantic.append(record)
+        return {
+            "episodic_context": episodic,
+            "verified_semantic_context": verified_semantic,
+            "pending_semantic_candidates": pending_semantic,
+            "active_memory_ids": sorted(set(references)),
+            "context_is_evidence": False,
+            "policy": "memory_context_is_not_usg_evidence_or_verification",
+        }
 
     def describe(self) -> ModuleManifest:
         """Return the typed specialist declaration, including its optional routed knowledge."""
@@ -793,6 +849,7 @@ class SemanticSpecialist(_ReferenceSpecialist):
                 diagnostics={"reason": "no structural hypothesis is available yet"},
             )
         structure = structures[0]
+        memory_context = self._memory_context(state)
         lexical = state.get("lexical_hypotheses", {})
         subject_word = structure.get("subject")
         object_word = structure.get("object")
@@ -1099,6 +1156,10 @@ class SemanticSpecialist(_ReferenceSpecialist):
                         }
                     ],
                     "usg_feedback_requests": feedback_requests,
+                    "memory_context": memory_context,
+                    "memory_context_policy": (
+                        "context_only_not_usg_evidence_or_verification"
+                    ),
                 },
                 "source": "module_inference",
                 "rules_applied": (
@@ -1227,10 +1288,13 @@ class MemorySpecialist(_ReferenceSpecialist):
     """Retrieve prior Point 7 memories and explicitly encode supported episodic records."""
 
     module_id = "ore.blackboard.memory_specialist"
-    write_fields = {"memory_out": "retrieved_memories"}
+    write_fields = {
+        "memory_out": "retrieved_memories",
+        "working_memory_out": "working_memory",
+    }
     subscription_fields = ("semantic_hypotheses", "unresolved_questions")
     sensitivity_weights = {"semantic_hypotheses": 1.0, "unresolved_questions": 0.7}
-    activation_threshold = 0.5
+    activation_threshold = 0.0
 
     def __init__(self, memory_store: Any | None = None, config: Any | None = None) -> None:
         """Bind an optional caller-owned Point 7 store; retrieval remains read-only by default."""
@@ -1260,6 +1324,8 @@ class MemorySpecialist(_ReferenceSpecialist):
             responsibilities=(
                 "Retrieve prior episodic and semantic records through ORE's Point 7 memory adapters.",
                 "Use semantic propositions, roles, concepts and current task goals as retrieval cues.",
+                "Publish bounded active-memory references into the shared working-memory state.",
+                "Deactivate stale Point 7 references without deleting long-term memories or other modules' working state.",
                 "Keep accepted semantic knowledge separate from pending or unresolved candidates.",
                 "Encode episodic input only after an explicit task-level request and provenance-policy approval.",
             ),
@@ -1274,6 +1340,8 @@ class MemorySpecialist(_ReferenceSpecialist):
             output_ports=(
                 OutputPort("memory_out", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
                            "builtins.dict", "Ranked episodic and semantic memory evidence."),
+                OutputPort("working_memory_out", BLACKBOARD_FINDING_BATCH_CONTRACT, "1.0.0",
+                           "builtins.dict", "Bounded active memory references and retention state."),
             ),
             capabilities=("memory.episodic_retrieval",),
             dependencies=(ModuleDependency("ore.blackboard.semantic_specialist", required=True),),
@@ -1283,6 +1351,7 @@ class MemorySpecialist(_ReferenceSpecialist):
                 "Encoding stores episodic records only; it does not promote sentence interpretations into accepted semantic knowledge.",
                 "Text-derived blackboard representations are not fabricated into sensory vectors for the separate hippocampal feature encoder.",
                 "Retrieval scores rank cue compatibility and are not probabilities of truth or memory accuracy.",
+                "Working-memory activation controls availability, not truth, confidence, or long-term retention.",
             ),
         )
 
@@ -1424,6 +1493,7 @@ class MemorySpecialist(_ReferenceSpecialist):
             MemoryRetrievalCoordinator,
             WorkingMemoryAdapter,
         )
+        from ore_workspace.working_memory import WorkingMemoryPolicy
 
         root = inputs["input_root"].payload
         snapshot = inputs["workspace_snapshot"].payload
@@ -1490,6 +1560,84 @@ class MemorySpecialist(_ReferenceSpecialist):
         batch = MemoryRetrievalCoordinator(memory_store, self.memory_config).retrieve(query)
         selected = WorkingMemoryAdapter(self.memory_config).select(batch.items, goal, text)
         active_ids = {item.memory_id for item in selected}
+        retention_policy = WorkingMemoryPolicy(
+            capacity=self.memory_config.max_active_memories,
+        )
+        working_memory_findings: list[dict[str, Any]] = []
+        selected_scores: dict[str, float] = {}
+        for evidence in batch.items:
+            factors = {
+                "goal": evidence.relevance_score if goal else 0.0,
+                "recency": float(evidence.context.get("recency_score", 0.5)),
+                "context": max(
+                    evidence.relevance_score,
+                    float(evidence.context.get("context_score", 0.0)),
+                ),
+                "unresolved": float(evidence.context.get("unresolved_importance", 0.0)),
+            }
+            score = retention_policy.retention_score(factors)
+            selected_scores[evidence.memory_id] = score
+            working_memory_findings.append({
+                "field": "working_memory",
+                "key": f"point7:{evidence.memory_id}",
+                "finding_type": "active_memory_reference",
+                "payload": {
+                    "item_id": f"point7:{evidence.memory_id}",
+                    "memory_id": evidence.memory_id,
+                    "memory_type": evidence.memory_type,
+                    "is_active": evidence.memory_id in active_ids,
+                    "action": "activate" if evidence.memory_id in active_ids else "deactivate",
+                    "retention_score": score,
+                    "retention_factors": factors,
+                    "verification_status": evidence.verification_status,
+                    "confidence": evidence.confidence,
+                    "relevance_score": evidence.relevance_score,
+                    "source_reference": evidence.source_reference,
+                    "independence_group": evidence.independence_group,
+                    "task_id": task_id,
+                },
+                "source": "point7_working_memory_adapter",
+                "rules_applied": (
+                    "goal_recency_context_unresolved_retention",
+                    "bounded_working_memory_capacity",
+                    "activation_does_not_imply_truth",
+                ),
+                "dependencies": [
+                    str(item.get("finding_id"))
+                    for item in semantics if item.get("finding_id")
+                ],
+            })
+
+        previous_point7 = {
+            key: item for key, item in state.get("working_memory", {}).items()
+            if isinstance(item, Mapping)
+            and str(key).startswith("point7:")
+            and bool(item.get("is_active", False))
+        }
+        current_point7 = {f"point7:{item.memory_id}" for item in selected}
+        deactivated_ids: list[str] = []
+        for key, previous in previous_point7.items():
+            if key in current_point7:
+                continue
+            memory_id = str(previous.get("memory_id") or key.removeprefix("point7:"))
+            deactivated_ids.append(memory_id)
+            working_memory_findings.append({
+                "field": "working_memory",
+                "key": key,
+                "finding_type": "inactive_memory_reference",
+                "payload": {
+                    "item_id": key,
+                    "memory_id": memory_id,
+                    "memory_type": previous.get("memory_type", "unknown"),
+                    "is_active": False,
+                    "action": "deactivate",
+                    "deactivation_reason": "not_selected_for_current_task",
+                    "task_id": task_id,
+                },
+                "source": "point7_working_memory_adapter",
+                "rules_applied": ("deactivate_unselected_reference_without_deleting_memory",),
+                "dependencies": (),
+            })
 
         encoding_report: dict[str, Any] = {
             "requested": False,
@@ -1625,6 +1773,16 @@ class MemorySpecialist(_ReferenceSpecialist):
             "retrieval": batch.diagnostics,
             "retrieved_count": len(batch.items),
             "active_working_memory_reference_ids": sorted(active_ids),
+            "working_memory_selection": [
+                {
+                    "memory_id": memory_id,
+                    "retention_score": selected_scores[memory_id],
+                    "active": memory_id in active_ids,
+                }
+                for memory_id in sorted(selected_scores)
+            ],
+            "working_memory_capacity": self.memory_config.max_active_memories,
+            "deactivated_stale_memory_ids": sorted(deactivated_ids),
             "working_memory_context": WorkingMemoryAdapter(self.memory_config).to_context(selected),
             "episodic_count": sum(item.memory_type == "episodic" for item in batch.items),
             "semantic_count": sum(item.memory_type == "semantic" for item in batch.items),
@@ -1640,7 +1798,10 @@ class MemorySpecialist(_ReferenceSpecialist):
         feedback_activity = bool(
             persisted_feedback or relevant_prior_feedback
         )
-        if not findings and not encoding_report.get("write_performed") and not feedback_activity:
+        if (
+            not findings and not working_memory_findings
+            and not encoding_report.get("write_performed") and not feedback_activity
+        ):
             return ModuleResult(
                 module_id=self.module_id,
                 module_version=_BLACKBOARD_PACKAGE_VERSION,

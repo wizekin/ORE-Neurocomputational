@@ -11,7 +11,8 @@ that is always disclosed as built-in rather than imported knowledge.
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from ore_contracts import ContractEnvelope, EvidenceKind
 from ore_contracts.module_artifacts import ContractArtifact
@@ -1034,7 +1035,7 @@ class SemanticSpecialist(_ReferenceSpecialist):
             elif contradicting:
                 assertion_status = "CONTRADICTED"
             elif link_statuses:
-                assertion_status = sorted(link_statuses)[0]
+                assertion_status = min(link_statuses)
             elif evidence_statuses and evidence_statuses.issubset({"SUPPORTS"}):
                 assertion_status = "SUPPORTED"
             elif evidence_statuses:

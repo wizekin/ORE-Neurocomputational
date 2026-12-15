@@ -81,6 +81,7 @@ def test_workspace_semantics_are_projected_as_source_linked_hypotheses():
             {
                 "finding_id": "semantic-finding-1",
                 "agent": "boy",
+                "agent_sense": "a male child",
                 "predicate": "opened",
                 "patient": "door",
             },

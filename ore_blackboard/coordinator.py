@@ -1102,7 +1102,7 @@ class BlackboardCoordinator:
         )
 
         # Step 29 - retain observed runtime work without claiming an unrun speedup baseline.
-        invocation_rows = invocations.records()
+        invocation_rows = computation_registry.records()
         active_invocations = [item for item in invocation_rows if not item.suppressed]
         self._record_step(step_records, 29, {
             "execution_state": "observed_only",
@@ -1131,7 +1131,10 @@ class BlackboardCoordinator:
                 }
                 for name in ablation_names
             ],
-            "reason": "Controlled ablation effects require paired task runs with one mechanism changed at a time.",
+            "reason": (
+                "Controlled ablation effects require paired task runs with one mechanism "
+                "changed at a time."
+            ),
         })
 
         # Step 31 - learned updates stay outside ordinary inference.
@@ -1164,7 +1167,8 @@ class BlackboardCoordinator:
             operation_coverage=tuple(
                 dict.fromkeys(
                     record["operation_id"] for record in step_records
-                    if str(record.get("details", {}).get("execution_state", "")).casefold() != "deferred"
+                    if str(record.get("details", {}).get("execution_state", "")).casefold()
+                    != "deferred"
                 )
             ),
         )
@@ -1203,7 +1207,9 @@ class BlackboardCoordinator:
                 "details": {
                     **dict(final_trace[-1].get("details", {})),
                     "architecture_validation_status": architecture_validation["status"],
-                    "architecture_validation_failed_checks": architecture_validation["failed_checks"],
+                    "architecture_validation_failed_checks": (
+                        architecture_validation["failed_checks"]
+                    ),
                 },
             }
         result = _replace(

@@ -75,7 +75,10 @@ def test_architecture_validation_accounts_for_all_steps_and_explicitly_defers_ab
     assert report["summary"]["executed_operation_count"] == 31
     assert report["deferred_operations"] == ["BBA-030"]
     assert report["failed_checks"] == []
-    assert report["optional_specialists"]["ore.blackboard.memory_specialist"]["status"] == "abstained"
+    assert (
+        report["optional_specialists"]["ore.blackboard.memory_specialist"]["status"]
+        == "abstained"
+    )
 
 
 def test_architecture_validation_fails_closed_when_required_pathway_fails():
@@ -143,3 +146,39 @@ def test_architecture_validation_detects_missing_producer_invocation_edge():
     check = next(item for item in report["checks"] if item["check_id"] == "trace_graph_integrity")
     assert check["passed"] is False
     assert check["missing_producer_links"] == ["finding"]
+
+
+def test_default_coordinator_exposes_integrated_architecture_validation(tmp_path):
+    from ore_blackboard import BlackboardCoordinator, BlackboardTaskRequest
+    from ore_blackboard.config import BlackboardPolicy, CycleBudgets
+
+    coordinator = BlackboardCoordinator(
+        repository_root=tmp_path,
+        policy=BlackboardPolicy(
+            budgets=CycleBudgets(
+                max_rounds=5,
+                max_workers=2,
+                max_activations=32,
+                max_module_calls=32,
+                max_replans=1,
+                max_retries=1,
+                max_time_seconds=20.0,
+            ),
+        ),
+    )
+    result = coordinator.run(BlackboardTaskRequest(
+        input="The boy opened the door.",
+        goal="understand_sentence",
+        task_id="area7-integrated-validation-smoke",
+    ))
+
+    report = result.architecture_validation
+    assert report["schema"] == "ore.blackboard.architecture_validation.v1"
+    assert report["summary"]["expected_operation_count"] == 32
+    assert "BBA-030" in report["deferred_operations"]
+    assert "BBA-030" not in result.operation_coverage
+    checks = {item["check_id"]: item for item in report["checks"]}
+    assert checks["operation_accounting"]["passed"] is True
+    assert checks["required_specialist_path"]["passed"] is True
+    assert checks["resource_budget_compliance"]["passed"] is True
+    assert result.to_dict()["architecture_validation"]["schema"] == report["schema"]

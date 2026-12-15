@@ -416,6 +416,24 @@ class BlackboardCoordinator:
             for module_id, score in eligible
         }
         required = set(request.required_capabilities)
+        manifests = {
+            specialist.describe().identity.module_id: specialist.describe()
+            for specialist in self.specialists
+        }
+        mandatory_modules = {
+            module_id for module_id, manifest in manifests.items()
+            if required.intersection(manifest.capabilities)
+        }
+        pending_dependencies = list(mandatory_modules)
+        while pending_dependencies:
+            module_id = pending_dependencies.pop()
+            manifest = manifests.get(module_id)
+            if manifest is None:
+                continue
+            for dependency in manifest.dependencies:
+                if dependency.required and dependency.module_id not in mandatory_modules:
+                    mandatory_modules.add(dependency.module_id)
+                    pending_dependencies.append(dependency.module_id)
         demands = []
         for specialist in self.specialists:
             manifest = specialist.describe()
@@ -426,7 +444,7 @@ class BlackboardCoordinator:
             demands.append({
                 "module_id": module_id,
                 "capabilities": capabilities,
-                "mandatory": bool(required.intersection(capabilities)),
+                "mandatory": module_id in mandatory_modules,
                 "relevance": relevance[module_id],
                 "priority": relevance[module_id],
             })

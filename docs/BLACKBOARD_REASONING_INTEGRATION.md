@@ -8,7 +8,6 @@ Supply a typed ReasoningRequest on BlackboardTaskRequest.neurosymbolic_request. 
 
 ~~~python
 from ore_blackboard import BlackboardCoordinator, BlackboardTaskRequest
-from ore_neurosymbolic.contracts import SemanticFact
 from ore_neurosymbolic.request_models import ReasoningRequest
 
 reasoning_request = ReasoningRequest(

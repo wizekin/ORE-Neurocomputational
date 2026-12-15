@@ -126,4 +126,5 @@ def test_workspace_context_only_request_is_allowed_but_abstains_without_workspac
     )
 
     assert result.status is ModuleStatus.ABSTAINED
-    assert result.diagnostics["no_reasoning_run_started"] if "no_reasoning_run_started" in result.diagnostics else True
+    assert result.diagnostics["reason"].startswith("no caller facts")
+    assert result.artifacts == ()

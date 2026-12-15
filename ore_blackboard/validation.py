@@ -34,7 +34,10 @@ def build_architecture_validation_report(
         (str(item.get("operation_id", "")), item.get("cycle"))
         for item in operation_trace
     ]
-    duplicates = sorted({key for key in step_keys if step_keys.count(key) > 1})
+    duplicates = sorted(
+        {key for key in step_keys if step_keys.count(key) > 1},
+        key=lambda item: (item[0], str(item[1])),
+    )
     unknown = sorted(set(trace_ids) - set(expected_ids))
     deferred = sorted(
         str(item.get("operation_id", ""))
@@ -43,7 +46,7 @@ def build_architecture_validation_report(
     )
     trace_set = set(trace_ids)
     missing = sorted(set(expected_ids) - trace_set)
-    covered = set(str(item) for item in operation_coverage)
+    covered = {str(item) for item in operation_coverage}
     expected_covered = trace_set - set(deferred)
     coverage_mismatch = sorted(covered ^ expected_covered)
 
@@ -206,10 +209,10 @@ def build_architecture_validation_report(
         "deferred_operations": deferred,
         "optional_specialists": optional_modules,
         "limitations": [
-            "A single task run records observed specialist work but does not constitute "
-            "a separately executed sequential performance baseline.",
-            "Controlled ablation effects require paired runs with one mechanism changed "
-            "at a time; they are not inferred from enabled/disabled flags alone.",
+            ("A single task run records observed specialist work but does not constitute "
+             "a separately executed sequential performance baseline."),
+            ("Controlled ablation effects require paired runs with one mechanism changed "
+             "at a time; they are not inferred from enabled/disabled flags alone."),
         ],
     }
 

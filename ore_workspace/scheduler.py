@@ -106,16 +106,25 @@ class ModuleScheduler:
         workspace,
         changed_fields: Iterable[str],
         deltas: Mapping[str, float] | None = None,
+        *,
+        module_order: Iterable[str] | None = None,
+        activation_limit: int | None = None,
     ) -> tuple[tuple[ModuleActivationResult, ...], tuple[Any, ...]]:
-        """Run one parallel activation round for subscribed modules meeting their relevance threshold."""
+        """Run one bounded parallel activation round in an optional resource-priority order."""
         if self._closed:
             raise RuntimeError("scheduler is closed")
+        limit = self.max_activations if activation_limit is None else int(activation_limit)
+        if limit < 0 or limit > self.max_activations:
+            raise ValueError("activation_limit must be between zero and max_activations")
         fields = tuple(changed_fields)
         magnitudes = dict(deltas or {field: 1.0 for field in fields})
         eligible = workspace.subscriptions.eligible(magnitudes)
         snapshot = workspace.snapshot()
         all_selected = [(module, score) for module, score in eligible if module in self._handlers]
-        selected = all_selected[:self.max_activations]
+        if module_order is not None:
+            order = {module_id: index for index, module_id in enumerate(module_order)}
+            all_selected.sort(key=lambda item: (order.get(item[0], len(order)), -item[1], item[0]))
+        selected = all_selected[:limit]
         futures = {
             self._executor.submit(self._invoke, self._handlers[module].callback, snapshot): (module, score)
             for module, score in selected

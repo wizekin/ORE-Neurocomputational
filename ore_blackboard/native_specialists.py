@@ -18,11 +18,11 @@ from ore_contracts.module_manifest import (
     OutputPort,
 )
 from ore_contracts.module_protocol import ModuleResult, ModuleStatus
-from ore_syntax.contracts import SyntaxConfig, SyntaxRequest
-from ore_syntax.pipeline import SyntaxProcessor
 from ore_neurosymbolic.contracts import EpistemicStatus, SemanticFact
 from ore_neurosymbolic.coordinator import NeuroSymbolicReasoningCoordinator
 from ore_neurosymbolic.request_models import ReasoningRequest
+from ore_syntax.contracts import SyntaxConfig, SyntaxRequest
+from ore_syntax.pipeline import SyntaxProcessor
 
 from .bridge import (
     BLACKBOARD_FINDING_BATCH_CONTRACT,

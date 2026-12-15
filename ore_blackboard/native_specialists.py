@@ -225,6 +225,7 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
     subscription_fields = ("syntactic_hypotheses",)
     sensitivity_weights: ClassVar[dict[str, float]] = {"syntactic_hypotheses": 1.0}
     activation_threshold = 0.0
+    timeout_seconds = 45.0
 
     def __init__(self, coordinator: NeuroSymbolicReasoningCoordinator | None = None) -> None:
         self.coordinator = coordinator

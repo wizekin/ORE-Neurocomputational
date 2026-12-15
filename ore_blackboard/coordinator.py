@@ -680,9 +680,16 @@ class BlackboardCoordinator:
             )
             invocation.artifact_provider_factory = artifact_provider_factory
             invocations[manifest.identity.module_id] = invocation
+            specialist_timeout = getattr(specialist, "timeout_seconds", None)
+            if specialist_timeout is not None and self.policy.budgets.max_time_seconds is not None:
+                specialist_timeout = min(
+                    float(specialist_timeout),
+                    float(self.policy.budgets.max_time_seconds),
+                )
             scheduler.register_module(
                 workspace, manifest.identity.module_id, invocation, fields,
                 sensitivity=dict(weights), threshold=threshold,
+                timeout_seconds=specialist_timeout,
             )
         self._record_step(step_records, 8, {
             "subscriptions": workspace.subscriptions.as_dict(),

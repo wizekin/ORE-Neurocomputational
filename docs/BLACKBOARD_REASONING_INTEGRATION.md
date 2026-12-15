@@ -46,3 +46,53 @@ Point 7 retrieval now publishes bounded active-memory references into the shared
 The semantic specialist receives active episodic context, verified semantic memory context, and pending semantic candidates in separate fields. These are explicitly marked context-only: episodic recollection and retrieval rank are not proof of a current proposition, and pending semantic claims are not promoted to accepted knowledge. The Point 3 reasoning run records active memory references for traceability but does not add them to its proof facts. Point 24's existing Point 7 retrieval remains a separate corrective-review pathway.
 
 Memory retrieval is still read-only by default. Durable episodic encoding continues to require an explicit, provenance-bearing encoding request and policy approval.
+
+## Area 4 — predictive-processing errors routed into corrective review
+
+The new `ore_blackboard.predictive_feedback` adapter connects the native N3
+recurrent orthographic prediction pipeline and optional N4 attention/precision
+pipeline to the existing Point 24 `RecurrentFeedbackController`.
+
+After a caller runs N3 (and optionally N4), it can create compact, patch-level
+signals and attach them to a typed `RecurrentFeedbackRequest`:
+
+```python
+from dataclasses import replace
+from ore_blackboard import build_predictive_error_signals
+from ore_corrective_learning import RecurrentFeedbackRequest
+
+signals = build_predictive_error_signals(n3_result, n4_result)
+feedback_request = replace(
+    feedback_request,
+    module_inputs={
+        **feedback_request.module_inputs,
+        "predictive_error_signals": signals,
+    },
+)
+```
+
+The bridge retains sequence/patch identity, upstream schema, N3 classwise
+prediction error, feature-residual magnitude, optional N4 attention-conditioned
+error, convergence/validity status, and the review threshold. It does not
+reconstruct labels, invent observations, or alter N3/N4 outputs.
+
+The default blackboard Point 24 specialist now uses
+`PredictiveCorrectiveLearningSpecialist`. It validates signal schema and
+source identity, routes review-worthy model mismatches into Point 24 as
+`predictive_processing_error` conflict dimensions, and preserves the missing
+independent observation as an information gap. These dimensions have no
+compatibility score and are explicitly marked as **not Bayesian evidence**.
+They can trigger targeted investigation but cannot update hypothesis
+posteriors, verify a candidate, rewrite semantic hypotheses, or authorize
+model learning by themselves.
+
+The default review threshold (0.15) is an engineering trigger, not a calibrated
+psychophysical or neural threshold. N3/N4 convergence and validity failures
+also request review. Callers should supply independently labelled or otherwise
+externally observed outcomes as separate Point 24 evidence when available.
+
+Run the focused bridge tests with:
+
+```bash
+python -m pytest tests/test_blackboard_predictive_feedback.py -q
+```

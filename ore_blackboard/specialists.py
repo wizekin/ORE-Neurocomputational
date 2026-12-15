@@ -1613,7 +1613,10 @@ class MemorySpecialist(_ReferenceSpecialist):
             and str(key).startswith("point7:")
             and bool(item.get("is_active", False))
         }
-        current_point7 = {f"point7:{item.memory_id}" for item in selected}
+        # Every retrieved record already receives an active/inactive update above;
+        # only previously active records absent from this retrieval batch need a
+        # separate deactivation finding.
+        current_point7 = {f"point7:{item.memory_id}" for item in batch.items}
         deactivated_ids: list[str] = []
         for key, previous in previous_point7.items():
             if key in current_point7:

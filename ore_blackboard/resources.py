@@ -241,6 +241,81 @@ class BlackboardResourceCoordinator:
             "heuristic": True,
         }
 
+    def prioritize_modules(
+        self,
+        demands: tuple[Mapping[str, Any], ...] | list[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        """Rank eligible specialists against task relevance, mandatory capability, reliability and cost.
+
+        This is an execution-order policy, not a module-skipping policy. Required
+        capability providers are always ranked before optional modules; circuit-open
+        optional modules are deferred. The coordinator still applies hard activation,
+        call, time and memory limits.
+        """
+        rows: list[dict[str, Any]] = []
+        budget_ms = (
+            float(self.policy.budgets.max_time_seconds) * 1000.0
+            if self.policy.budgets.max_time_seconds is not None else 60000.0
+        )
+        memory_budget = float(self.policy.budgets.max_memory_mb or 1024.0)
+        for demand in demands:
+            module_id = str(demand.get("module_id", "")).strip()
+            if not module_id:
+                raise ValueError("module demands require module_id")
+            relevance = min(1.0, max(0.0, float(demand.get("relevance", 0.0))))
+            priority = min(1.0, max(0.0, float(demand.get("priority", relevance))))
+            mandatory = bool(demand.get("mandatory", False))
+            capabilities = tuple(sorted(str(item) for item in demand.get("capabilities", ())))
+            heuristic_gain = min(1.0, max(0.0, relevance * (1.0 if mandatory else 0.5)))
+            estimate = self.estimate(module_id, heuristic_gain)
+            reliability = self.reliability_probability(module_id)
+            circuit_open = self.circuit_open(module_id)
+            score = compute_comparison_score(
+                module_id,
+                relevance=relevance,
+                heuristic_information_gain=estimate.expected_information_gain,
+                goal_contribution=1.0 if mandatory else priority,
+                reliability=reliability,
+                latency_cost=normalized_cost(estimate, max(1.0, budget_ms)),
+                memory_cost=min(1.0, max(0.0, estimate.expected_memory_mb / memory_budget)),
+                risk_cost=1.0 - reliability,
+                coefficients=self.policy.coefficients,
+            )
+            rows.append({
+                "module_id": module_id,
+                "capabilities": list(capabilities),
+                "mandatory": mandatory,
+                "relevance": relevance,
+                "priority": priority,
+                "score": score.score,
+                "reliability_estimate": reliability,
+                "expected_latency_ms": estimate.expected_latency_ms,
+                "expected_memory_mb": estimate.expected_memory_mb,
+                "estimate_source": estimate.estimate_source,
+                "circuit_open": circuit_open,
+                "deferred": bool(circuit_open and not mandatory),
+                "deferred_reason": (
+                    "optional module circuit breaker is open"
+                    if circuit_open and not mandatory else None
+                ),
+                "heuristic_information_gain": estimate.expected_information_gain,
+                "heuristic": True,
+                "score_definition": score.definition,
+            })
+        rows.sort(key=lambda item: (
+            not item["mandatory"],
+            item["deferred"],
+            -item["score"],
+            item["module_id"],
+        ))
+        return {
+            "module_order": [item["module_id"] for item in rows if not item["deferred"]],
+            "modules": rows,
+            "mandatory_modules_preserved": True,
+            "score_is_probability": False,
+            "heuristic": True,
+        }
+
     def close(self) -> None:
         """Release the resource-history database without deleting task workspace state."""
         if self._temporary_directory is not None:

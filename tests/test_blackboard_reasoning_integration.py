@@ -50,3 +50,46 @@ def test_neurosymbolic_request_content_participates_in_task_fingerprint():
 def test_default_blackboard_registry_includes_optional_neurosymbolic_specialist():
     module_ids = {item.describe().identity.module_id for item in default_specialists()}
     assert "ore.blackboard.neurosymbolic_reasoning_specialist" in module_ids
+
+
+
+def test_neurosymbolic_request_fingerprint_includes_fact_content():
+    original = make_reasoning_request()
+    changed_fact = SemanticFact(
+        fact_id="caller:opened",
+        subject="boy",
+        predicate="opened",
+        object_value="window",
+        source_refs=("caller-evidence-001",),
+    )
+    changed = ReasoningRequest(
+        goal_predicate="opened",
+        goal_args=("boy", "door"),
+        facts=(changed_fact,),
+        rules=(),
+    )
+
+    assert original.fingerprint() != changed.fingerprint()
+
+
+def test_workspace_semantics_are_projected_as_source_linked_hypotheses():
+    from ore_blackboard import NeuroSymbolicSpecialist
+    from ore_neurosymbolic.contracts import EpistemicStatus
+
+    facts, source_map, skipped = NeuroSymbolicSpecialist._workspace_facts({
+        "semantic_hypotheses": [
+            {
+                "finding_id": "semantic-finding-1",
+                "agent": "boy",
+                "predicate": "opened",
+                "patient": "door",
+            },
+            {"proposition": "incomplete record"},
+        ],
+    })
+
+    assert len(facts) == 1
+    assert facts[0].epistemic_status is EpistemicStatus.HYPOTHESIS
+    assert facts[0].source_refs == ("semantic-finding-1",)
+    assert source_map == {"blackboard:semantic-finding-1": "semantic-finding-1"}
+    assert skipped == 1

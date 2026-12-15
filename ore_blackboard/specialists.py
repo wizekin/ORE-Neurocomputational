@@ -2244,16 +2244,17 @@ def default_specialists(
     """Return the production blackboard specialists backed by native ORE processors.
 
     The lexical and verification specialists remain reference implementations;
-    syntax and semantic composition use native ORE processors. An optional
-    caller-owned Point 7 store and Point 24 controller may be injected.
+    syntax, semantic composition and optional neuro-symbolic reasoning use
+    native ORE processors. An optional caller-owned Point 7 store and Point 24
+    controller may be injected.
     """
     from .native_specialists import NativeSyntaxSpecialist, NeuroSymbolicSpecialist
 
     return (
         LexicalSpecialist(),
         NativeSyntaxSpecialist(),
-        NeuroSymbolicSpecialist(),
         SemanticSpecialist(),
+        NeuroSymbolicSpecialist(),
         MemorySpecialist(memory_store=memory_store),
         CorrectiveLearningSpecialist(
             controller=corrective_controller,

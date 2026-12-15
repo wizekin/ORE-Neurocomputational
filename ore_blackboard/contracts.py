@@ -308,13 +308,13 @@ class BlackboardTaskRequest:
     memory_encoding_request: Mapping[str, Any] | None = None
     recurrent_feedback_request: Any | None = None
     verification_rules: tuple[Mapping[str, Any], ...] | None = None
-    neurosymbolic_request: Any | None = None
     retrieved_memories: tuple[Mapping[str, Any], ...] | None = None
     caller_evidence: tuple[Mapping[str, Any], ...] = ()
     prior_run_id: str | None = None
     resume_workspace_id: str | None = None
     deadline_seconds: float | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    neurosymbolic_request: Any | None = None
 
     def __post_init__(self) -> None:
         """Validate typed request fields, finite scalars, and bounded priorities (Step 1)."""

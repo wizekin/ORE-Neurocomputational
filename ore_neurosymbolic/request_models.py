@@ -102,8 +102,10 @@ class ReasoningRequest:
             "scope": dict(self.scope),
             "mode": self.inference_mode.value,
             "verification": self.verification_level.value,
-            "fact_ids": [fact.fact_id for fact in self.facts],
-            "rule_refs": [[rule.rule_id, rule.version] for rule in self.rules],
+            "facts": [fact.to_dict() for fact in self.facts],
+            "rules": [rule.to_dict() for rule in self.rules],
+            "evidence_items": [item.to_dict() for item in self.evidence_items],
+            "ruleset_version": self.ruleset_version,
             "usg_digest": (
                 self.usg_expected_digest
                 or (sha256_json(dict(self.usg_bundle)) if self.usg_bundle else None)

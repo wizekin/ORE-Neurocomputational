@@ -126,7 +126,7 @@ def build_predictive_error_signals(
                 "valid": n4_valid,
                 "converged": n4_converged,
                 "attention_allocation": (
-                    float(np.asarray(getattr(n4_result, "attention_allocation"))[index])
+                    float(np.asarray(n4_result.attention_allocation)[index])
                     if getattr(n4_result, "attention_allocation", None) is not None else None
                 ),
             }

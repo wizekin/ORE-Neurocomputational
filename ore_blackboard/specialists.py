@@ -280,12 +280,11 @@ class LexicalSpecialist(_ReferenceSpecialist):
             "usg_feedback_consumed_count": len(received_feedback),
             "confidence_semantics": "rule-based lexical prior; not a calibrated probability",
         }
-        all_findings = [*findings, *working_memory_findings]
         return ModuleResult(
             module_id=self.module_id,
             module_version=_BLACKBOARD_PACKAGE_VERSION,
             status=ModuleStatus.SUCCESS,
-            artifacts=(self._batch(all_findings, context.run_id, self.module_id, diagnostics),),
+            artifacts=(self._batch(findings, context.run_id, self.module_id, diagnostics),),
             diagnostics=diagnostics,
             provenance={"lexicon": "usg" if routed_knowledge is not None or usg_lexicon else "builtin_fallback"},
         )
@@ -1808,11 +1807,12 @@ class MemorySpecialist(_ReferenceSpecialist):
                 status=ModuleStatus.ABSTAINED,
                 diagnostics=diagnostics | {"reason": "no_relevant_memory_retrieved_or_encoded"},
             )
+        all_findings = [*findings, *working_memory_findings]
         return ModuleResult(
             module_id=self.module_id,
             module_version=_BLACKBOARD_PACKAGE_VERSION,
             status=ModuleStatus.SUCCESS,
-            artifacts=(self._batch(findings, context.run_id, self.module_id, diagnostics),),
+            artifacts=(self._batch(all_findings, context.run_id, self.module_id, diagnostics),),
             diagnostics=diagnostics,
             provenance={
                 "source": "point7_memory_integration",

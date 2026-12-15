@@ -162,3 +162,26 @@ probability or a guarantee of future performance.
 The assurance report is diagnostic and does not silently rewrite findings,
 promote claims, or change the task's goal outcome. Failed checks remain visible
 in the report and Step 27 operation trace.
+
+
+## Area 7 — integrated architecture validation
+
+Every completed coordinator run now includes an `ore.blackboard.architecture_validation.v1`
+report on `BlackboardTaskResult.architecture_validation`. It validates all 32
+registered algorithm steps, required specialist execution, the independent
+assurance report, trace-graph endpoints and producer links, input/trace integrity,
+resource-budget compliance, and the reproducibility tuple. A failed invariant
+makes validation status `incomplete`; it does not rewrite the task result.
+
+Step 29 records observed specialist work, failures, suppression, and task elapsed
+time. It does not claim a sequential-baseline speedup because no paired baseline
+run was performed. Step 30 lists the configured integration mechanisms and
+marks controlled ablation runs as deferred. Ablation effects are never inferred
+from configuration flags. Deferred work is excluded from `operation_coverage`
+but remains visible in the full operation trace.
+
+The validator distinguishes required specialist execution from optional
+specialist observations. Optional memory, prediction-feedback, and verification
+pathways may abstain or remain unselected without being mislabeled as failed
+required processing. Validation is diagnostic and preserves the task's original
+epistemic categories and goal outcome.

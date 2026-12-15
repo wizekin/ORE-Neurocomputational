@@ -50,6 +50,7 @@ from .contracts import (
 )
 from .coordinator import BlackboardCoordinator
 from .assurance import build_run_assurance_report
+from .validation import build_architecture_validation_report
 from .native_specialists import NativeSyntaxSpecialist, NeuroSymbolicSpecialist
 from .predictive_feedback import (
     PredictiveCorrectiveLearningSpecialist,
@@ -198,6 +199,7 @@ __all__ = [
     "build_dependency_plan",
     "build_input_root",
     "build_run_assurance_report",
+    "build_architecture_validation_report",
     "build_predictive_error_signals",
     "build_permission_policy",
     "build_task_profile",

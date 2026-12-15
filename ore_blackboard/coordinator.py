@@ -68,6 +68,7 @@ from .resources import BlackboardResourceCoordinator, exponential_backoff
 from .specialists import default_specialists
 from .trace import ProvenanceTraceBuilder
 from .assurance import build_run_assurance_report
+from .validation import build_architecture_validation_report
 from .usg_integration import BlackboardUSGSnapshot, publish_usg_reference
 
 _STATUS_LABELS = {
@@ -1042,6 +1043,10 @@ class BlackboardCoordinator:
         trace_builder = self._populate_finding_trace(
             workspace, trace_builder, input_root_finding_id,
         )
+        for invocation in computation_registry.records():
+            for finding_id in invocation.produced_finding_ids:
+                if finding_id in trace_builder.nodes:
+                    trace_builder.link_invocation_output(invocation.invocation_id, finding_id)
         final_findings = list(workspace.findings)
         completeness, untraceable = trace_builder.completeness(final_findings)
         final_state = workspace.snapshot().state
@@ -1096,6 +1101,39 @@ class BlackboardCoordinator:
             assurance_report=assurance_report,
         )
 
+        # Step 29 - retain observed runtime work without claiming an unrun speedup baseline.
+        invocation_rows = invocations.records()
+        active_invocations = [item for item in invocation_rows if not item.suppressed]
+        self._record_step(step_records, 29, {
+            "execution_state": "observed_only",
+            "active_invocation_count": len(active_invocations),
+            "specialist_work_ms": round(sum(item.duration_ms for item in active_invocations), 3),
+            "failed_invocation_count": sum(item.status == "failed" for item in active_invocations),
+            "suppressed_invocation_count": len(invocation_rows) - len(active_invocations),
+            "task_elapsed_ms": result.elapsed_ms,
+            "sequential_baseline_executed": False,
+            "speedup_claimed": False,
+        })
+
+        # Step 30 - make controlled ablations explicit rather than infer their effects.
+        ablation_names = (
+            "selective_subscriptions", "resource_aware_choice", "usg_retrieval",
+            "hypothesis_conflict_handling", "dependency_deferral",
+            "provenance_checks", "bounded_parallelism",
+        )
+        self._record_step(step_records, 30, {
+            "execution_state": "deferred",
+            "ablations": [
+                {
+                    "mechanism": name,
+                    "enabled_in_this_run": bool(getattr(self.policy.ablations, name)),
+                    "paired_run_executed": False,
+                }
+                for name in ablation_names
+            ],
+            "reason": "Controlled ablation effects require paired task runs with one mechanism changed at a time.",
+        })
+
         # Step 31 - learned updates stay outside ordinary inference.
         for module_id, duration_ms in measurements:
             resource_coordinator.record_measurement(module_id, latency_ms=duration_ms)
@@ -1124,8 +1162,54 @@ class BlackboardCoordinator:
             result,
             trace=tuple(step_records),
             operation_coverage=tuple(
-                dict.fromkeys(record["operation_id"] for record in step_records)
+                dict.fromkeys(
+                    record["operation_id"] for record in step_records
+                    if str(record.get("details", {}).get("execution_state", "")).casefold() != "deferred"
+                )
             ),
+        )
+        required_module_ids = tuple(sorted(
+            specialist.describe().identity.module_id
+            for specialist in self.specialists
+            if set(request.required_capabilities).intersection(specialist.describe().capabilities)
+        ))
+        architecture_validation = build_architecture_validation_report(
+            operation_trace=result.trace,
+            operation_coverage=result.operation_coverage,
+            module_results=result.module_results,
+            required_module_ids=required_module_ids,
+            assurance=result.assurance,
+            trace_graph=trace_builder.to_dict(),
+            counters={
+                "rounds": result.rounds,
+                "activations": result.activations,
+                "module_calls": result.module_calls,
+                "retries": result.retries,
+            },
+            budgets={
+                "rounds": self.policy.budgets.max_rounds,
+                "activations": self.policy.budgets.max_activations,
+                "module_calls": self.policy.budgets.max_module_calls,
+                "retries": self.policy.budgets.max_retries,
+            },
+            reproducibility=result.reproducibility,
+            integrity_ok=result.integrity_ok,
+            trace_completeness=result.trace_completeness,
+        )
+        final_trace = list(result.trace)
+        if final_trace:
+            final_trace[-1] = {
+                **final_trace[-1],
+                "details": {
+                    **dict(final_trace[-1].get("details", {})),
+                    "architecture_validation_status": architecture_validation["status"],
+                    "architecture_validation_failed_checks": architecture_validation["failed_checks"],
+                },
+            }
+        result = _replace(
+            result,
+            trace=tuple(final_trace),
+            architecture_validation=architecture_validation,
         )
 
         self._results[request.task_id] = result

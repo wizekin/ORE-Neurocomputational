@@ -50,6 +50,10 @@ from .contracts import (
 )
 from .coordinator import BlackboardCoordinator
 from .native_specialists import NativeSyntaxSpecialist, NeuroSymbolicSpecialist
+from .predictive_feedback import (
+    PredictiveCorrectiveLearningSpecialist,
+    build_predictive_error_signals,
+)
 from .evaluation import (
     ABLATION_MECHANISMS,
     AblationReport,
@@ -175,6 +179,7 @@ __all__ = [
     "PolicyProposalBuilder",
     "PromotionDecision",
     "PromotionGateEvaluator",
+    "PredictiveCorrectiveLearningSpecialist",
     "ProvenanceTraceBuilder",
     "RunIdentity",
     "RunMeasurementRecorder",
@@ -191,6 +196,7 @@ __all__ = [
     "aggregate_evidence",
     "build_dependency_plan",
     "build_input_root",
+    "build_predictive_error_signals",
     "build_permission_policy",
     "build_task_profile",
     "compute_comparison_score",

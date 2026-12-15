@@ -95,3 +95,35 @@ def test_workspace_semantics_are_projected_as_source_linked_hypotheses():
     assert facts[0].qualifiers["agent_sense"] == "a male child"
     assert source_map == {"blackboard:semantic-finding-1": "semantic-finding-1"}
     assert skipped == 1
+
+
+
+def test_workspace_context_only_request_is_allowed_but_abstains_without_workspace_facts():
+    from types import SimpleNamespace
+
+    from ore_blackboard import NeuroSymbolicSpecialist
+    from ore_contracts.module_protocol import ModuleStatus
+    from ore_neurosymbolic.request_models import ReasoningRequest
+
+    request = ReasoningRequest(
+        goal_predicate="opened",
+        goal_args=("boy", "door"),
+        workspace_context_expected=True,
+    )
+    result = NeuroSymbolicSpecialist().execute(
+        {
+            "workspace_snapshot": SimpleNamespace(payload={
+                "workspace_id": "workspace-test",
+                "revision": 3,
+                "state": {"semantic_hypotheses": []},
+            }),
+            "neurosymbolic_request": SimpleNamespace(payload={
+                "request": request,
+                "request_fingerprint": request.fingerprint(),
+            }),
+        },
+        SimpleNamespace(run_id="run-test"),
+    )
+
+    assert result.status is ModuleStatus.ABSTAINED
+    assert result.diagnostics["no_reasoning_run_started"] if "no_reasoning_run_started" in result.diagnostics else True

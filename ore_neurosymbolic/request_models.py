@@ -55,6 +55,7 @@ class ReasoningRequest:
     task_id: str = field(default_factory=lambda: make_id("nsr_task"))
     metadata: Mapping[str, Any] = field(default_factory=dict)
     schema_version: str = NEUROSYMBOLIC_SCHEMA_VERSION
+    workspace_context_expected: bool = False
 
     ALLOWED_SCOPE_KEYS = frozenset({
         "domain", "temporal", "entities", "constraints", "max_candidates",
@@ -78,9 +79,11 @@ class ReasoningRequest:
             raise TypeError("verification_level must be a VerificationLevel")
         if not isinstance(self.inference_mode, InferenceMode):
             raise TypeError("inference_mode must be an InferenceMode")
-        if not self.facts and self.usg_bundle is None:
+        if not isinstance(self.workspace_context_expected, bool):
+            raise TypeError("workspace_context_expected must be a boolean")
+        if not self.facts and self.usg_bundle is None and not self.workspace_context_expected:
             raise ValueError(
-                "absent budgets/knowledge: supply facts, a USG bundle, or both",
+                "absent knowledge: supply facts, a USG bundle, or declare that a caller workspace will provide context",
             )
         if self.usg_bundle is not None and not isinstance(self.usg_bundle, Mapping):
             raise TypeError("usg_bundle must be a mapping bundle or None")
@@ -106,6 +109,7 @@ class ReasoningRequest:
             "rules": [rule.to_dict() for rule in self.rules],
             "evidence_items": [item.to_dict() for item in self.evidence_items],
             "ruleset_version": self.ruleset_version,
+            "workspace_context_expected": self.workspace_context_expected,
             "usg_digest": (
                 self.usg_expected_digest
                 or (sha256_json(dict(self.usg_bundle)) if self.usg_bundle else None)

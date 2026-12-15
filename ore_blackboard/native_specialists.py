@@ -371,6 +371,23 @@ class NeuroSymbolicSpecialist(_ReferenceSpecialist):
             facts=tuple(facts_by_id.values()),
             task_id=reasoning_task_id,
         )
+        if not effective_request.facts and effective_request.usg_bundle is None:
+            return ModuleResult(
+                module_id=self.module_id,
+                module_version=_BLACKBOARD_PACKAGE_VERSION,
+                status=ModuleStatus.ABSTAINED,
+                diagnostics={
+                    "reason": "no caller facts, workspace semantic facts, or USG bundle were available",
+                    "blackboard_snapshot_revision": int(snapshot.get("revision", 0)),
+                    "workspace_fact_count": len(workspace_facts),
+                    "unstructured_or_unlinked_workspace_semantics_skipped": skipped,
+                },
+                provenance={
+                    "processor": "ore_neurosymbolic.NeuroSymbolicReasoningCoordinator",
+                    "workspace_context_expected": True,
+                    "no_reasoning_run_started": True,
+                },
+            )
         coordinator = self.coordinator or NeuroSymbolicReasoningCoordinator()
         run = coordinator.run(effective_request)
 
